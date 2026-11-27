@@ -842,6 +842,33 @@ final class CpanelToolsServiceTest extends TestCase
     }
 
     /** @param array<int, string> $domains */
+    /**
+     * The weekly AI health report's "cPanel Tools fatal error":
+     * listForwarders was the only lister here feeding panel rows into a
+     * typed array_map callback WITHOUT an is_array filter, so a cPanel
+     * build returning one scalar row inside Email::list_forwarders killed
+     * the whole tools page with a fatal "must be of type array" TypeError.
+     */
+    public function test_list_forwarders_skips_non_array_rows_from_the_panel(): void
+    {
+        $http = new FakeHttpClient();
+        $http->respondInSequence([
+            ['status' => 200, 'body' => $this->uapiJson([
+                ['dest' => 'sales@example.test', 'forward' => 'team@elsewhere.test'],
+                'a rogue scalar row some cPanel builds emit',
+                ['dest' => 'info@example.test', 'forward' => 'support@elsewhere.test'],
+            ])],
+        ]);
+        $tools = $this->tools($http);
+
+        $forwarders = $tools->listForwarders(self::SERVICE_ID);
+
+        $this->assertTrue($forwarders['success']);
+        $this->assertCount(2, $forwarders['data'], 'scalar rows from the panel are skipped, not a fatal TypeError');
+        $this->assertSame('sales@example.test', $forwarders['data'][0]['source']);
+        $this->assertSame('info@example.test', $forwarders['data'][1]['source']);
+    }
+
     private function dnsZonesJson(array $domains): string
     {
         $zones = [];

@@ -277,6 +277,7 @@ final class ClientDomainController
         }
 
         $id = (int) $domain['id'];
+        $client = $this->guard->currentClient();
         $result = $this->domainService->getEppCode($id);
 
         return $this->page('domains.client-show', [
@@ -285,7 +286,19 @@ final class ClientDomainController
             'eppError' => $result['success'] ? null : $result['message'],
             'childNameservers' => $this->domainService->getChildNameservers($id),
             'dnsRecords' => $this->domainService->getDnsRecords($id),
+            // The contact block lower on the page reads these — this render
+            // used to omit them, so every EPP-code view logged "Undefined
+            // variable $registrantContactId" warnings while the form rendered
+            // with a guessed selection.
+            'clientContacts' => $client !== null ? $this->contacts->forClient((int) $client['id']) : [],
+            'registrantContact' => json_decode((string) ($domain['contact_data'] ?? '[]'), true) ?: [],
+            'registrantContactId' => (int) ($domain['contact_id'] ?? 0),
             'msg' => $result['success'] ? $result['message'] : null,
+            // The view renders $error beside $msg; show() passes the query
+            // flash, this action has none of its own (failures surface as
+            // $eppError) — but omitting the key used to log an "Undefined
+            // variable $error" warning on every EPP render.
+            'error' => null,
         ]);
     }
 

@@ -299,6 +299,17 @@ final class PaymentCallbackController
         }
 
         $gatewayCurrency = strtoupper(trim((string) ($config['gateway_currency'] ?? 'NGN'))) ?: 'NGN';
+
+        // The manual crypto gateway quotes in USD — always, exactly like the
+        // instructions page locks (the crypto amount is counted in dollars
+        // regardless of the gateway_currency default). Computing this row's
+        // log figure against the NGN default used to print "Capture: 22,500
+        // NGN" for a payment the client is quoted "$15.00" on — guaranteed
+        // amount drift in the gateway log.
+        if ($module instanceof CryptoManualGateway) {
+            $gatewayCurrency = 'USD';
+        }
+
         $reference = "cv-{$slug}-{$invoiceId}-" . bin2hex(random_bytes(6));
 
         // ── What to charge ───────────────────────────────────────────────────
@@ -323,9 +334,18 @@ final class PaymentCallbackController
 
         $captureAmount = $this->currency->crossConvert($shownAmount, $invoiceCode, $gatewayCurrency);
 
+        $baseCode = $this->currency->codeFor(null);
+
         $this->writeGatewayLog(
             $slug, $invoiceId, $clientId, 'INITIATING',
-            "Remaining: {$remaining} → Invoiced: {$shownAmount} {$invoiceCode} → Capture: {$captureAmount} {$gatewayCurrency}, ref={$reference}"
+            // Every figure carries its own currency: stored totals are in the
+            // BASE unit, the invoice shows its own currency, and the gateway
+            // charges in its own — the same three numbers used to print
+            // WITHOUT units, which read as one amount drifting.
+            "Stored remaining: {$remaining} {$baseCode}"
+            . " → Client sees: {$shownAmount} {$invoiceCode}"
+            . " → Charged at gateway: {$captureAmount} {$gatewayCurrency}"
+            . ", ref={$reference}"
         );
 
         if ($captureAmount <= 0) {
@@ -363,23 +383,46 @@ final class PaymentCallbackController
     ): void {
         $timestamp = (new \DateTimeImmutable())->format('Y-m-d H:i:s');
         $extraJson = !empty($extra) ? ' | Extra: ' . json_encode($extra, JSON_UNESCAPED_SLASHES) : '';
+        // A null client id means the row has no client behind it (e.g. an
+        // anonymous INITIATE attempt): "Client: #0" invented a client that
+        // does not exist, so those rows show a dash instead.
         $logLine = sprintf(
-            "[%s] Gateway: %s | Invoice: #%d | Client: #%d | Status: %s | Message: %s%s\n",
+            "[%s] Gateway: %s | Invoice: #%d | Client: %s | Status: %s | Message: %s%s\n",
             $timestamp,
             $slug,
             $invoiceId,
-            $clientId ?? 0,
+            $clientId !== null ? '#' . $clientId : '—',
             strtoupper($status),
             $message,
             $extraJson
         );
 
-        // 1. File log in storage/logs/payment_gateways.log
+        // 1. File log in storage/logs/payment_gateways.log — size-capped:
+        // the file used to grow without bound, and the admin gateway page
+        // reads the TAIL of it, so rotation (keep the newest ~384 KB when
+        // the file passes 512 KB) loses nothing it ever showed.
         $logDir = dirname(__DIR__, 2) . '/storage/logs';
         if (!is_dir($logDir)) {
             @mkdir($logDir, 0777, true);
         }
-        @file_put_contents($logDir . '/payment_gateways.log', $logLine, FILE_APPEND);
+        $logFile = $logDir . '/payment_gateways.log';
+
+        $size = @filesize($logFile);
+
+        if ($size !== false && $size > 512 * 1024 && ($handle = @fopen($logFile, 'r')) !== false) {
+            @fseek($handle, -384 * 1024, SEEK_END);
+            $tail = (string) stream_get_contents($handle);
+            fclose($handle);
+            // Start at a line boundary so the oldest kept entry is complete
+            // (an empty tail simply truncates the file; the new line below
+            // repopulates it).
+            $newline = strpos($tail, "\n");
+            $tail = $newline !== false ? substr($tail, $newline + 1) : '';
+
+            @file_put_contents($logFile, $tail);
+        }
+
+        @file_put_contents($logFile, $logLine, FILE_APPEND);
 
         // 2. System error_log
         error_log("[GATEWAY_LOG] {$logLine}");
