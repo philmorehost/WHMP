@@ -608,6 +608,33 @@ final class DomainService
         return ['contact' => $contact, 'missing' => $missing];
     }
 
+    /**
+     * Why an automated registration attempt must not be sent to the registrar
+     * yet, or null when the registrant is complete. The admin Register button
+     * has blocked on this (registrantForDomain above) since the flow was
+     * built — but order acceptance, checkout autosetup and the paid-invoice
+     * hook all call register() directly, so an incomplete client profile
+     * reached the registrar anyway and died mid-order on its opaque
+     * validation error (ConnectReseller answered HTTP 400 to a registrant
+     * with no country) — often AFTER creating half the side records (a
+     * customer, a country-less contact) on the reseller account.
+     *
+     * Callers record this message on the domain (recordProvisioningError) so
+     * the domain page banner and the admin Register retry button take over.
+     */
+    public function registrantIncomplete(int $domainId): ?string
+    {
+        $registrant = $this->registrantForDomain($domainId);
+
+        if ($registrant['missing'] === []) {
+            return null;
+        }
+
+        return 'Cannot submit the registration yet — the registrant contact is missing: '
+            . implode(', ', $registrant['missing'])
+            . ". Fill them in on this domain's Contact page (or the client's profile), then register again.";
+    }
+
     public function saveContactInfo(int $domainId, array $contact, ?int $contactId = null): array
     {
         [$domain, $module, $config, $error] = $this->context($domainId);

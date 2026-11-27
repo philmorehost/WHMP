@@ -395,4 +395,42 @@ final class UpperlinkRegistrarModuleTest extends TestCase
 
         $this->assertCount(1, $this->http->requests);
     }
+
+
+    /**
+     * LIVE FINDING: the addon answers several actions with a bare JSON
+     * string — literally `"success"` — not an object. json_decode of that is
+     * the STRING 'success', which the decoder used to reject, recording every
+     * such successful registration as "The registrar returned an unreadable
+     * response (HTTP 200): "success"" while the domain WAS registered at
+     * Upperlink. A scalar JSON body is a real answer.
+     */
+    public function test_register_succeeds_on_a_bare_json_string_success_body(): void
+    {
+        $this->http->respondWith(200, '"success"');
+
+        $result = $this->module->register(['domain' => 'scalarsuccess.com', 'years' => 1, 'registrar' => $this->registrar]);
+
+        $this->assertTrue($result['success'], 'a bare "success" JSON string is a successful registration');
+    }
+
+    public function test_renew_succeeds_on_a_bare_json_string_success_body(): void
+    {
+        $this->http->respondWith(200, '"success"');
+
+        $result = $this->module->renew(['domain' => 'scalarsuccess.com', 'years' => 1, 'registrar' => $this->registrar, 'currentExpiry' => '2026-11-06']);
+
+        $this->assertTrue($result['success']);
+        $this->assertArrayNotHasKey('expiryDate', $result, 'a scalar body carries no expiry — the service falls back to current expiry + years');
+    }
+
+    public function test_a_bare_json_string_error_word_is_still_a_failure(): void
+    {
+        $this->http->respondWith(200, '"error: insufficient funds"');
+
+        $result = $this->module->register(['domain' => 'scalarfail.com', 'years' => 1, 'registrar' => $this->registrar]);
+
+        $this->assertFalse($result['success']);
+        $this->assertStringContainsString('insufficient funds', $result['message']);
+    }
 }

@@ -540,15 +540,21 @@ final class ConnectResellerRegistrarModule implements RegistrarModule
             return ['success' => false, 'id' => null, 'created' => false, 'message' => $added['message']];
         }
 
-        // AddRegistrantContact never returns the ID it just created — the
-        // same lazy-lookup pattern saveContactInfo() uses.
-        $found = $this->lookupContactId($registrar, $customerId, $email);
+        // Read the new contact's ID straight out of the create response when
+        // it carries one (several ESHOP endpoints answer with the created
+        // entity's id). The search fallback exists for responses that don't:
+        // relying on the search ALONE was a live failure — ConnectReseller's
+        // index did not surface the fresh contact, the read-back came back
+        // empty, and an order that had just PAID for a contact could not be
+        // submitted ("created but its contact ID could not be read back").
+        $id = $this->contactIdFromData($added['data'], ['registrantContactId', 'RegistrantContactId', 'contactId', 'ContactId'])
+            ?? $this->searchContactId($registrar, $customerId, $email);
 
-        if ($found !== null) {
-            return ['success' => true, 'id' => $found, 'created' => true, 'message' => ''];
+        if ($id !== null) {
+            return ['success' => true, 'id' => $id, 'created' => true, 'message' => ''];
         }
 
-        return ['success' => false, 'id' => null, 'created' => false, 'message' => 'The registrant contact was created but its contact ID could not be read back from the registrant search.'];
+        return ['success' => false, 'id' => null, 'created' => false, 'message' => 'The registrant contact was created but its contact ID could not be read back — the add response carried no ID and the registrant search found none. Wait a moment and register again (the contact already exists; it will be found and reused), or note the contact ID from the ConnectReseller portal on the domain\'s Contact page.'];
     }
 
     /**
@@ -572,20 +578,7 @@ final class ConnectResellerRegistrarModule implements RegistrarModule
             return null;
         }
 
-        try {
-            $list = $this->decode($this->call($registrar, 'registrantsearchlist', [
-                'clientId' => $clientId,
-                'page' => 1,
-                'maxIndex' => 1,
-                'searchQuery' => $email,
-            ]));
-        } catch (\Throwable) {
-            return null;
-        }
-
-        $id = $list['success'] ? ($list['data']['records'][0]['registrantContactId'] ?? null) : null;
-
-        return ($id !== null && (string) $id !== '') ? (string) $id : null;
+        return $this->searchContactId($registrar, $clientId, $email);
     }
 
     public function saveContactInfo(array $params): array
@@ -619,10 +612,9 @@ final class ConnectResellerRegistrarModule implements RegistrarModule
             return $result;
         }
 
-        // AddRegistrantContact's own response, like domainorder's, never
-        // returns the ID it just created — the same lazy-lookup pattern
-        // register() uses for registrarDomainId, via the registrant search
-        // list filtered to this contact's email.
+        // Read the new contact's ID from the add response when it carries one;
+        // the registrant search is the fallback (see ensureRegistrantContact —
+        // the search alone missed freshly created contacts in production).
         $added = $this->decode($this->call($registrar, 'AddRegistrantContact', $contactParams + ['Id' => $customer['id']]));
 
         if (!$added['success']) {
@@ -636,16 +628,13 @@ final class ConnectResellerRegistrarModule implements RegistrarModule
         }
 
         $email = (string) ($contact['email'] ?? '');
-        if ($email !== '') {
-            $list = $this->decode($this->call($registrar, 'registrantsearchlist', [
-                'clientId' => $customer['id'],
-                'page' => 1,
-                'maxIndex' => 1,
-                'searchQuery' => $email,
-            ]));
 
-            if ($list['success'] && isset($list['data']['records'][0]['registrantContactId'])) {
-                $result['registrarContactId'] = (string) $list['data']['records'][0]['registrantContactId'];
+        if ($email !== '') {
+            $id = $this->contactIdFromData($added['data'], ['registrantContactId', 'RegistrantContactId', 'contactId', 'ContactId'])
+                ?? $this->searchContactId($registrar, $customer['id'], $email);
+
+            if ($id !== null) {
+                $result['registrarContactId'] = $id;
             }
         }
 
@@ -1092,16 +1081,51 @@ final class ConnectResellerRegistrarModule implements RegistrarModule
             return ['success' => false, 'message' => 'Could not reach the ConnectReseller API.', 'data' => [], 'statusCode' => 0];
         }
 
-        $decoded = json_decode($response['body'], true);
+        $decoded = json_decode(ltrim($response['body'], "\xEF\xBB\xBF \t\r\n"), true);
+
+        // Some endpoints answer with a bare JSON value — a quoted string
+        // ("success", or an error sentence) rather than the usual envelope.
+        // A valid JSON scalar is a real answer, not an unreadable body: the
+        // HTTP status decides success, the string IS the message. (The same
+        // live finding the Upperlink module hit: scalar bodies were being
+        // thrown away as "Unexpected response", hiding what the API actually
+        // said — including the validation reason behind its HTTP 400s.)
+        if (!is_array($decoded) && $decoded !== null) {
+            $message = is_string($decoded) ? trim($decoded) : (string) $decoded;
+            $lower = strtolower($message);
+            $explicitError = $lower === 'error' || str_starts_with($lower, 'error') || str_starts_with($lower, 'fail');
+
+            return [
+                'success' => $response['status'] === 200 && !$explicitError,
+                'message' => $message !== '' ? $message : 'OK',
+                'data' => [],
+                'statusCode' => $response['status'],
+            ];
+        }
 
         if (!is_array($decoded)) {
-            return ['success' => false, 'message' => "Unexpected response (HTTP {$response['status']}).", 'data' => [], 'statusCode' => $response['status']];
+            // Not JSON at all — quote what came back so the admin sees the
+            // API's actual complaint (a validation sentence, an HTML error
+            // page, an empty body) instead of a bare "HTTP 400".
+            $text = trim((string) preg_replace('/\s+/', ' ', strip_tags($response['body'])));
+            $snippet = $text !== '' ? mb_substr($text, 0, 160) : 'an empty body';
+
+            return [
+                'success' => false,
+                'message' => "The registrar returned an unreadable response (HTTP {$response['status']}): {$snippet}",
+                'data' => [],
+                'statusCode' => $response['status'],
+            ];
         }
 
         $envelope = is_array($decoded['responseMsg'] ?? null) ? $decoded['responseMsg'] : $decoded;
         $statusCode = (int) ($envelope['statusCode'] ?? $response['status']);
         $message = (string) ($envelope['message'] ?? ($envelope['reason'] ?? 'OK'));
-        $data = is_array($decoded['responseData'] ?? null) ? $decoded['responseData'] : $decoded;
+        // responseData passes through WHATEVER its shape — an object, a list,
+        // or a bare scalar (AddRegistrantContact answers with the new contact
+        // id as a bare number). Swapping a scalar payload for the whole
+        // envelope used to hide exactly the value the caller came for.
+        $data = array_key_exists('responseData', $decoded) ? $decoded['responseData'] : $decoded;
 
         return [
             'success' => $statusCode === 200,
@@ -1109,5 +1133,88 @@ final class ConnectResellerRegistrarModule implements RegistrarModule
             'data' => $data,
             'statusCode' => $statusCode,
         ];
+    }
+
+    /**
+     * Pulls a registrant contact id out of a decoded payload, wherever the
+     * endpoint happens to put it: AddRegistrantContact answers with the id it
+     * just created (a bare numeric responseData, or an object carrying it),
+     * registrantsearchlist answers with
+     * {"records":[{"registrantContactId":…}]} — and the observed variations
+     * in between (list-shaped data, differently-cased keys) all parse. Null
+     * when the payload carries no id at all.
+     *
+     * $keys: the ADD response is parsed with the STRICT set only — its
+     * request carries `Id` = the CUSTOMER id, and a generic `Id` match there
+     * could read the customer back as the contact. Search responses (real
+     * contact records) use the full set.
+     */
+    private function contactIdFromData(mixed $data, array $keys = ['registrantContactId', 'RegistrantContactId', 'contactId', 'ContactId', 'id', 'Id']): ?string
+    {
+        if (is_int($data)) {
+            return (string) $data;
+        }
+
+        if (is_float($data) && floor($data) === $data) {
+            return (string) (int) $data;
+        }
+
+        if (is_string($data)) {
+            $trimmed = trim($data);
+
+            return preg_match('/^\d+$/', $trimmed) === 1 ? $trimmed : null;
+        }
+
+        if (!is_array($data)) {
+            return null;
+        }
+
+        $records = isset($data['records']) && is_array($data['records'])
+            ? $data['records']
+            : (array_is_list($data) ? $data : [$data]);
+
+        foreach ($records as $record) {
+            if (!is_array($record)) {
+                continue;
+            }
+
+            foreach ($keys as $key) {
+                $value = $record[$key] ?? null;
+
+                if ($value !== null && (string) $value !== '') {
+                    return (string) $value;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The registrant-search read-back: the contact id as ConnectReseller's
+     * registrantsearchlist reports it, or null. Used after a contact is
+     * created (the add response itself usually carries the id now — this is
+     * the fallback) and when resolving an already-existing contact.
+     *
+     * @param array<string, mixed> $registrar
+     */
+    private function searchContactId(array $registrar, string $clientId, string $email): ?string
+    {
+        if ($email === '' || $clientId === '') {
+            return null;
+        }
+
+        try {
+            $list = $this->decode($this->call($registrar, 'registrantsearchlist', [
+                'clientId' => $clientId,
+                'page' => 1,
+                'maxIndex' => 1,
+                'searchQuery' => $email,
+            ]));
+        } catch (\Throwable) {
+            return null;
+        }
+
+        return $list['success'] ? $this->contactIdFromData($list['data']) : null;
     }
 }

@@ -627,4 +627,31 @@ final class DomainServiceTest extends DatabaseTestCase
         $this->assertSame('Ada Lovelace', $result['contact']['name']);
         $this->assertSame([], $result['missing']);
     }
+
+
+    /**
+     * The shared preflight behind the automated registration paths (order
+     * acceptance, checkout autosetup, paid-invoice hook): a complete
+     * registrant passes, an incomplete one returns the exact message the
+     * admin Register button shows — so a missing profile field can never
+     * reach the registrar and die on its opaque validation error.
+     */
+    public function test_registrant_incomplete_reports_the_missing_fields_for_an_automated_registration(): void
+    {
+        $domainId = $this->createPendingDomain('preflight.test');
+
+        // The default fixture client has no postal details.
+        $reason = $this->service->registrantIncomplete($domainId);
+
+        $this->assertNotNull($reason);
+        $this->assertStringContainsString('missing', $reason);
+        $this->assertStringContainsString('country', $reason);
+
+        $this->db->update(
+            'UPDATE clients SET address1 = ?, city = ?, postcode = ?, country = ?, phone = ? WHERE id = ?',
+            ['1 Registration Way', 'Lagos', '100001', 'NG', '08012345678', $this->clientId]
+        );
+
+        $this->assertNull($this->service->registrantIncomplete($domainId), 'a complete profile passes the preflight');
+    }
 }

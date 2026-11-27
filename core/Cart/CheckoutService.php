@@ -234,7 +234,18 @@ final class CheckoutService
             $autosetup = $tldPricing['autosetup_registration'] ?? 'payment';
 
             if ($autosetup === 'order') {
-                $domainService->register((int) $d['id']);
+                // Same guard as order acceptance: an incomplete registrant is
+                // never sent to the registrar from checkout — it would die on
+                // the API's validation error and leave partial side records.
+                // The error is recorded on the domain; the admin Register
+                // button retries once the profile is complete.
+                $incomplete = $domainService->registrantIncomplete((int) $d['id']);
+
+                if ($incomplete !== null) {
+                    $domainRepo->recordProvisioningError((int) $d['id'], $incomplete);
+                } else {
+                    $domainService->register((int) $d['id']);
+                }
             } elseif (in_array($autosetup, ['on_accept', 'off'], true)) {
                 $hasPendingApproval = true;
             }

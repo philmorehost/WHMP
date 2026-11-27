@@ -468,10 +468,13 @@ final class ConnectResellerRegistrarModuleTest extends TestCase
 
     public function test_save_contact_info_creates_a_new_contact_and_looks_up_its_id(): void
     {
-        // Shared fixture answers both AddRegistrantContact (statusCode 200
-        // is all it reads) and registrantsearchlist (needs
-        // data.records[0].registrantContactId).
-        $this->http->respondWith(200, '{"responseMsg":{"message":"Success","statusCode":200},"responseData":{"records":[{"registrantContactId":321}]}}');
+        // AddRegistrantContact answers without an id in its payload, so the
+        // read-back falls to registrantsearchlist (data.records[0].
+        // registrantContactId) — the sequence the live flow actually runs.
+        $this->http->respondInSequence([
+            [200, '{"responseMsg":{"message":"Contact created","statusCode":200},"responseData":{"status":"Success"}}'],
+            [200, '{"responseMsg":{"message":"Success","statusCode":200},"responseData":{"records":[{"registrantContactId":321}]}}'],
+        ]);
 
         $result = $this->module->saveContactInfo([
             'domain' => 'example.com',
@@ -492,7 +495,13 @@ final class ConnectResellerRegistrarModuleTest extends TestCase
 
     public function test_save_contact_info_creates_a_connectreseller_customer_when_none_is_known_yet(): void
     {
-        $this->http->respondWith(200, '{"responseMsg":{"message":"Success","statusCode":200},"responseData":{"clientId":777,"records":[{"registrantContactId":321}]}}');
+        // ViewClient resolves the customer; AddRegistrantContact answers
+        // without an id; registrantsearchlist carries the read-back.
+        $this->http->respondInSequence([
+            [200, '{"responseMsg":{"message":"Success","statusCode":200},"responseData":{"clientId":777}}'],
+            [200, '{"responseMsg":{"message":"Contact created","statusCode":200},"responseData":{"status":"Success"}}'],
+            [200, '{"responseMsg":{"message":"Success","statusCode":200},"responseData":{"records":[{"registrantContactId":321}]}}'],
+        ]);
 
         $result = $this->module->saveContactInfo([
             'domain' => 'example.com',
@@ -711,5 +720,118 @@ final class ConnectResellerRegistrarModuleTest extends TestCase
 
         $this->assertTrue($result['success']);
         $this->assertArrayNotHasKey('expiryDate', $result);
+    }
+
+
+    /**
+     * AddRegistrantContact answering WITH the new id (the documented shape
+     * for several ESHOP endpoints): the id is read straight from the add
+     * response and the registrant search never runs. This is the fix for the
+     * live failure "the registrant contact was created but its contact ID
+     * could not be read back from the registrant search" — the search index
+     * did not surface the fresh contact, so the search alone could never
+     * close the loop.
+     */
+    public function test_add_response_carrying_the_contact_id_skips_the_search(): void
+    {
+        $this->http->respondWith(200, '{"responseMsg":{"message":"Contact created","statusCode":200},"responseData":864}');
+
+        $result = $this->module->saveContactInfo([
+            'domain' => 'example.com',
+            'registrarClientId' => '42',
+            'contacts' => ['name' => 'Jane Doe', 'email' => 'jane@example.test', 'country' => 'US'],
+            'registrar' => $this->registrar,
+        ]);
+
+        $this->assertCount(1, $this->http->requests, 'AddRegistrantContact only — no search read-back needed');
+        $this->assertTrue($result['success']);
+        $this->assertSame('864', $result['registrarContactId']);
+    }
+
+    public function test_add_response_carrying_the_contact_id_as_an_object_is_read_too(): void
+    {
+        // Strict key set on the add response: a generic `Id` key is NOT
+        // matched, because the add request itself sends `Id` = the CUSTOMER id
+        // and an echoed value could read the customer back as the contact.
+        $this->http->respondWith(200, '{"responseMsg":{"message":"Contact created","statusCode":200},"responseData":{"RegistrantContactId":864,"Id":"42"}}');
+
+        $result = $this->module->saveContactInfo([
+            'domain' => 'example.com',
+            'registrarClientId' => '42',
+            'contacts' => ['name' => 'Jane Doe', 'email' => 'jane@example.test', 'country' => 'US'],
+            'registrar' => $this->registrar,
+        ]);
+
+        $this->assertCount(1, $this->http->requests);
+        $this->assertSame('864', $result['registrarContactId']);
+    }
+
+    /**
+     * The registrant search may answer with the record list directly (no
+     * `records` wrapper) and differently-cased keys — every observed shape
+     * parses instead of coming back "could not be read back".
+     */
+    public function test_registrant_search_is_parsed_from_a_list_shaped_response_too(): void
+    {
+        $this->http->respondInSequence([
+            [200, '{"responseMsg":{"message":"Contact created","statusCode":200},"responseData":{"status":"Success"}}'],
+            [200, '{"responseMsg":{"message":"Success","statusCode":200},"responseData":[{"RegistrantContactId":9002}]}'],
+        ]);
+
+        $result = $this->module->saveContactInfo([
+            'domain' => 'example.com',
+            'registrarClientId' => '42',
+            'contacts' => ['name' => 'Jane Doe', 'email' => 'jane@example.test', 'country' => 'US'],
+            'registrar' => $this->registrar,
+        ]);
+
+        $this->assertTrue($result['success']);
+        $this->assertSame('9002', $result['registrarContactId']);
+    }
+
+    /**
+     * A bare JSON string body is a real answer, not an "unreadable" one: a
+     * 400 whose body is just the API's sentence now SURFACES that sentence —
+     * the live failure logged "Unexpected response (HTTP 400)" and hid the
+     * actual validation reason (a registrant with no country).
+     */
+    public function test_a_scalar_json_error_body_surfaces_its_text(): void
+    {
+        $this->http->respondWith(400, '"The CountryName field is required"');
+
+        $result = $this->module->register([
+            'domain' => 'newdomain.com',
+            'years' => 1,
+            'client' => ['email' => 'buyer@example.test'],
+            'registrarClientId' => '42',
+            'contacts' => ['name' => 'Buyer Person', 'email' => 'buyer@example.test', 'country' => 'NG'],
+            'registrar' => $this->registrar,
+        ]);
+
+        $this->assertFalse($result['success']);
+        $this->assertStringContainsString('The CountryName field is required', $result['message']);
+    }
+
+    /**
+     * A non-JSON 400 (HTML error page, empty body) fails with the body
+     * QUOTED so the admin can see what came back instead of a bare "HTTP
+     * 400" that says nothing actionable.
+     */
+    public function test_an_html_error_body_is_quoted_in_the_failure_message(): void
+    {
+        $this->http->respondWith(400, '<html><body>Parameter CountryName is missing</body></html>');
+
+        $result = $this->module->register([
+            'domain' => 'newdomain.com',
+            'years' => 1,
+            'client' => ['email' => 'buyer@example.test'],
+            'registrarClientId' => '42',
+            'contacts' => ['name' => 'Buyer Person', 'email' => 'buyer@example.test', 'country' => 'NG'],
+            'registrar' => $this->registrar,
+        ]);
+
+        $this->assertFalse($result['success']);
+        $this->assertStringContainsString('unreadable response (HTTP 400)', $result['message']);
+        $this->assertStringContainsString('Parameter CountryName is missing', $result['message']);
     }
 }

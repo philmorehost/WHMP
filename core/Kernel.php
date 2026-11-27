@@ -1591,7 +1591,16 @@ class Kernel
 
                     if ($autosetup === 'payment') {
                         try {
-                            $domainService->register((int) $domain['id']);
+                            // Same guard as order acceptance: an incomplete
+                            // registrant is blocked here rather than being
+                            // sent to die on the registrar's validation error.
+                            $incomplete = $domainService->registrantIncomplete((int) $domain['id']);
+
+                            if ($incomplete !== null) {
+                                $domainRepo->recordProvisioningError((int) $domain['id'], $incomplete);
+                            } else {
+                                $domainService->register((int) $domain['id']);
+                            }
                         } catch (\Throwable $e) {
                             // Same rule: a registrar module throwing must not
                             // stop the remaining domains being registered.

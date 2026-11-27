@@ -185,6 +185,17 @@ final class DomainController
             'amount' => $amount,
         ]);
 
+        // The manual-create path registers immediately — same registrant
+        // preflight as the Register button, so an incomplete client profile
+        // is caught with the exact fields to fill instead of a registrar 400.
+        $incomplete = $this->domainService->registrantIncomplete($domainId);
+
+        if ($incomplete !== null) {
+            $this->domains->recordProvisioningError($domainId, $incomplete);
+
+            return Response::redirect("/admin/domains/{$domainId}?register_error=" . urlencode($incomplete));
+        }
+
         $result = $this->domainService->register($domainId, $years);
 
         $this->activity->log(

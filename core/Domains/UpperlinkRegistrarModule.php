@@ -875,6 +875,23 @@ final class UpperlinkRegistrarModule implements RegistrarModule
             return ['success' => false, 'message' => $this->unreadableResponseMessage($response), 'data' => []];
         }
 
+        // A bare JSON string (the addon's observed `"success"`) carries no
+        // fields to inspect: success is the HTTP status, the string IS the
+        // message — unless it names a failure.
+        if (!is_array($decoded)) {
+            $message = is_string($decoded) ? trim($decoded) : '';
+            // The scalar itself may name the failure ("error: …", "failed",
+            // "fail") — a bare success scalar is "success"/"ok", so anything
+            // starting with an error word is one.
+            $lower = strtolower($message);
+            $explicitError = $lower === 'error' || str_starts_with($lower, 'error')
+                || str_starts_with($lower, 'fail') || str_starts_with($lower, 'failed');
+            $success = $response['status'] === 200 && !$explicitError;
+            $fallback = $success ? 'OK' : "Upperlink API error (HTTP {$response['status']}).";
+
+            return ['success' => $success, 'message' => $message !== '' ? $message : $fallback, 'data' => []];
+        }
+
         $status = strtolower((string) ($decoded['status'] ?? ($decoded['result'] ?? '')));
         // Some REST APIs signal failure via an explicit boolean `success`
         // field alongside a plain HTTP 200, rather than (or in addition to)
@@ -907,11 +924,21 @@ final class UpperlinkRegistrarModule implements RegistrarModule
      *
      * @return array<string, mixed>|null null when the body holds no JSON object at all
      */
-    private function tryDecodeJson(string $body): ?array
+    private function tryDecodeJson(string $body): mixed
     {
         $decoded = json_decode(ltrim($body, "\xEF\xBB\xBF \t\r\n"), true);
 
         if (is_array($decoded)) {
+            return $decoded;
+        }
+
+        // LIVE FINDING (registration flow): the addon does not always answer
+        // with an object — several actions answer with a bare JSON string,
+        // literally `"success"`. json_decode of that is the STRING 'success',
+        // which is valid JSON and a perfectly good answer; treating the body
+        // as unreadable recorded every such successful registration as an
+        // error. Scalars are returned for the caller to interpret.
+        if ($decoded !== null || ltrim($body, "\xEF\xBB\xBF \t\r\n") === 'null') {
             return $decoded;
         }
 
