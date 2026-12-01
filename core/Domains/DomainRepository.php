@@ -380,10 +380,27 @@ final class DomainRepository
     /** @return array<int, array<string, mixed>> */
     public function allForRegistrar(string $registrarSlug): array
     {
-        $pattern = '%' . strtolower($registrarSlug) . '%';
+        // Match the whole registrar FAMILY, not the bare slug: WHMCS-imported
+        // domains store the SOURCE system's module name (provider-branded,
+        // e.g. "DomainsReseller" for the API our upperlink module serves), so
+        // a registrar-scoped bulk sync filtered on "upperlink" silently
+        // skipped every one of them — the imported rows were invisible to
+        // the very tool meant to reconcile them. The WHERE normalises the
+        // stored slug's separators so branded spellings match too.
+        $canonical = RegistrarSlugResolver::resolve($registrarSlug) ?: strtolower(trim($registrarSlug));
+        $normalizedColumn = RegistrarSlugResolver::sqlNormalizeExpression('d.registrar_slug');
+
+        $bindings = [$registrarSlug];
+        $likeParts = [];
+
+        foreach (RegistrarSlugResolver::patterns($canonical) as $needle) {
+            $likeParts[] = "{$normalizedColumn} LIKE ?";
+            $bindings[] = '%' . $needle . '%';
+        }
+
         return $this->db->select(
-            "SELECT d.*, c.email AS client_email, c.first_name, c.last_name FROM domains d JOIN clients c ON c.id = d.client_id WHERE d.registrar_slug = ? OR LOWER(d.registrar_slug) LIKE ? ORDER BY CASE WHEN d.status = 'active' THEN 1 WHEN d.status = 'pending' THEN 2 WHEN d.status = 'expired' THEN 3 ELSE 4 END, d.id DESC",
-            [$registrarSlug, $pattern]
+            "SELECT d.*, c.email AS client_email, c.first_name, c.last_name FROM domains d JOIN clients c ON c.id = d.client_id WHERE d.registrar_slug = ? OR " . implode(' OR ', $likeParts) . " ORDER BY CASE WHEN d.status = 'active' THEN 1 WHEN d.status = 'pending' THEN 2 WHEN d.status = 'expired' THEN 3 ELSE 4 END, d.id DESC",
+            $bindings
         );
     }
 

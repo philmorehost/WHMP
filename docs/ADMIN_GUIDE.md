@@ -30,6 +30,23 @@ A day-to-day operations reference for whoever runs the admin panel (`/admin`). F
   local date never moving). A body with no JSON in it at all still fails, but the failure message now quotes
   the actual body. **Fixing already-affected domains:** a domain renewed at the registrar but not dated
   locally needs no second renewal — press **Sync with Registrar** on its page to pull the true expiry.
+- **WHMCS-imported domains (sync/renew)** — domains imported through **Admin → WHMCS Import** carry the
+  SOURCE system's registrar module name in their registrar field, and in the WHMCS "Domains Reseller"
+  ecosystem that name is **provider-branded** (e.g. `DomainsReseller`, the provider's own brand) — it
+  names a WHMCS module, not this app's registrar slug. The same applies to statuses: WHMCS tracks Grace,
+  Redemption, Pending Transfer and Transferred Away, which the import previously collapsed onto "pending",
+  hiding the real state. Both are fixed: imported module names are resolved to the registrar family they
+  actually speak (`DomainsReseller`/GO54-branded → the Upperlink module — same API with your reseller
+  credentials; WHMCS's built-in Stargate/ResellerID → the ResellerClub module), WHMCS statuses map fully
+  onto the local ones, and **Bulk Sync by registrar now sweeps every spelling in that family** — a bulk
+  sync filtered on Upperlink no longer silently skips the rows stored as `DomainsReseller`. The daily
+  domain-sync job likewise reconciles pending/expired/grace/redemption domains, not only active ones, so
+  imported rows are pulled to the registrar's truth (and a pending row that is live at the registrar is
+  promoted to active, which re-arms renewal billing for it). Two states still need a human, and now say
+  so instead of dead-ending: a registrar name no family claims (fail message: *re-point this domain at
+  the registrar that actually manages it — Admin → Domains → the domain → Registrar*, or select several
+  rows and use the bulk **re-point** action), and a recognised registrar whose API credentials were never
+  filled in (*Admin → Domain Registrars → Configure*).
 - **cPanel client tools & Imunify360 WebShield** — the client-area cPanel tool (email/FTP/database/DNS management and quick-login SSO) talks to WHM's JSON API from this billing server. If the hosting server runs Imunify360 with **cPanel account protection** (WebShield "Splash Screen", `WEBSHIELD.panel_protection`), WebShield answers panel-port requests with a JavaScript challenge: real browsers pass it once and get a 24h cookie, but server-to-server API automation cannot run JavaScript, so every tool call and SSO mint fails with an HTML challenge page instead of JSON. The tool detects this and reports it explicitly. Resolution on the WHM server, in order of preference:
   1. **Whitelist this billing server's IP** — `imunify360-agent whitelist ip add <IP>` (Imunify360 → Firewall → WhiteList). This is CloudLinux's documented answer for legitimate automation; the tool's error message includes the resolved outbound IP. Check `/var/log/imunify360-webshield/` if unsure.
   2. **Update WebShield** — builds before 1.31.4 have a bug where the Splash Screen loops forever ("Please wait while your request is being verified") even for real browsers, so clients cannot log in to cPanel at all. `bash imunify-force-update.sh` from the repo.

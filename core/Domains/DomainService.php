@@ -1028,20 +1028,13 @@ final class DomainService
 
     private function resolveModuleSlug(string $slug): string
     {
-        $lower = strtolower($slug);
-        if (str_contains($lower, 'upperlink')) {
-            return 'upperlink';
-        }
-        if (str_contains($lower, 'connectreseller')) {
-            return 'connectreseller';
-        }
-        if (str_contains($lower, 'resellerclub')) {
-            return 'resellerclub';
-        }
-        if (str_contains($lower, 'namecheap')) {
-            return 'namecheap';
-        }
-        return $slug;
+        // The resolver knows the registrar-module families a WHMCS import
+        // produces (the addon ecosystems store provider-branded module names
+        // in tbldomains.registrar, e.g. "DomainsReseller" for the same API
+        // our upperlink module speaks). '' means genuinely unrecognised —
+        // context() then fails with an actionable message instead of
+        // guessing a provider.
+        return RegistrarSlugResolver::resolve($slug) ?: $slug;
     }
 
     /**
@@ -1066,12 +1059,32 @@ final class DomainService
         }
 
         if ($module === null) {
-            return [$domain, null, [], "Unknown registrar module \"{$rawSlug}\"."];
+            // The overwhelming source of this: domains imported from WHMCS,
+            // whose tbldomains.registrar holds the SOURCE system's registrar
+            // module name — often a provider-branded variant this app does
+            // not ship. "Unknown registrar module" alone sent admins in
+            // circles; the fix is one click away, so say where.
+            return [$domain, null, [], "Unknown registrar module \"{$rawSlug}\" for this domain. Domains imported from another billing system carry that system's registrar name — re-point this domain at the registrar that actually manages it (Admin → Domains → this domain → Registrar), then run Sync again."];
         }
 
         $config = $this->registrars->configFor($rawSlug);
         if (empty($config)) {
             $config = $this->registrars->configFor($targetSlug);
+        }
+
+        // A module that resolved but whose registrar row exists WITHOUT
+        // credentials cannot succeed: the call would go out with blank auth
+        // and come back as a confusing provider-side error (or an HTML 401
+        // page). This is the common state right after a WHMCS import — the
+        // migrations seed every shipped registrar row unconfigured — so the
+        // failure says exactly where to fill them in. The local module needs
+        // no credentials by design, and a module with no registrar row at all
+        // keeps its previous behaviour (module-specific handling, and tests
+        // register doubles without rows).
+        if ($config === [] && $targetSlug !== 'local' && $this->registrars->findBySlug($targetSlug) !== null) {
+            $name = (string) ($this->registrars->findBySlug($targetSlug)['name'] ?? $targetSlug);
+
+            return [$domain, null, [], "Registrar \"{$name}\" has no API credentials configured — set them under Admin → Domain Registrars → Configure before syncing or renewing domains at it."];
         }
 
         return [$domain, $module, $config, null];

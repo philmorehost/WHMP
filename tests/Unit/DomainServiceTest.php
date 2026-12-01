@@ -654,4 +654,101 @@ final class DomainServiceTest extends DatabaseTestCase
 
         $this->assertNull($this->service->registrantIncomplete($domainId), 'a complete profile passes the preflight');
     }
+
+    /**
+     * WHMCS-imported domains store the source system's registrar MODULE name
+     * (provider-branded in the Domains-Reseller ecosystem). Before the
+     * family resolver, every sync/renew on such rows failed with
+     * "Unknown registrar module" — the reported "can't sync registrar,
+     * can't renew domain" for imported domains.
+     */
+    public function test_a_domain_imported_under_a_branded_whmcs_module_name_syncs_and_renews(): void
+    {
+        $this->registrars->setConfig('upperlink', ['email' => 'reseller@example.test', 'api_key' => 'secret-key']);
+        $module = new FakeRegistrarModule();
+        $module->respond('sync', ['success' => true, 'expiryDate' => '2027-06-30', 'status' => 'active', 'nameservers' => ['ns1.host.ng', 'ns2.host.ng']]);
+        $module->respond('renew', ['success' => true, 'expiryDate' => '2027-06-30']);
+
+        $hooks = new HookDispatcher();
+        $modules = new ModuleManager($hooks);
+        $modules->register(RegistrarModule::class, 'upperlink', $module);
+        $service = new DomainService($this->domains, $this->registrars, $modules, $hooks, new ClientRepository($this->db), $this->db, new ActivityLogger($this->db), new \CodeVault\Clients\ClientContactRepository($this->db));
+
+        $domainId = $this->domains->create([
+            'client_id' => $this->clientId,
+            'domain_name' => 'imported-under-branded-name.test',
+            'registrar_slug' => 'DomainsReseller',
+            'status' => 'pending',
+            'expiry_date' => (new DateTimeImmutable('+6 months'))->format('Y-m-d'),
+            'next_due_date' => (new DateTimeImmutable('+6 months'))->format('Y-m-d'),
+            'amount' => 12.99,
+        ]);
+        $storedExpiry = $this->domains->find($domainId)['expiry_date'];
+
+        $sync = $service->sync($domainId);
+        $this->assertTrue($sync['success'], 'the branded module name resolves to the upperlink family');
+        $domain = $this->domains->find($domainId);
+        $this->assertSame('2027-06-30', $domain['expiry_date'], 'the registrar expiry is persisted');
+        $this->assertSame('active', $domain['status'], 'the imported row is reconciled to the registrar status');
+        // The registrar CONFIG came from the 'upperlink' registrar row even
+        // though the domain stores 'DomainsReseller'.
+        $this->assertSame(['email' => 'reseller@example.test', 'api_key' => 'secret-key'], $module->lastCall('sync')['registrar'] ?? null);
+
+        $renew = $service->renew($domainId, 1);
+        $this->assertTrue($renew['success'], 'renew works for the imported domain too');
+        $this->assertSame('2027-06-30', $this->domains->find($domainId)['expiry_date']);
+        $this->assertSame($storedExpiry, $module->lastCall('renew')['currentExpiry'] ?? null, 'the renewal is guarded by the stored current expiry');
+    }
+
+    public function test_an_unrecognised_imported_registrar_name_fails_with_repoint_guidance(): void
+    {
+        $module = new FakeRegistrarModule();
+        $hooks = new HookDispatcher();
+        $modules = new ModuleManager($hooks);
+        $modules->register(RegistrarModule::class, 'upperlink', $module);
+        $service = new DomainService($this->domains, $this->registrars, $modules, $hooks, new ClientRepository($this->db), $this->db, new ActivityLogger($this->db), new \CodeVault\Clients\ClientContactRepository($this->db));
+
+        $domainId = $this->domains->create([
+            'client_id' => $this->clientId,
+            'domain_name' => 'imported-unknown-brand.test',
+            'registrar_slug' => 'SuperhostDomains',
+            'status' => 'pending',
+            'next_due_date' => (new DateTimeImmutable('+1 year'))->format('Y-m-d'),
+            'amount' => 12.99,
+        ]);
+
+        $result = $service->sync($domainId);
+
+        $this->assertFalse($result['success'], 'an unrecognised registrar still fails closed');
+        $this->assertStringContainsString('Unknown registrar module', $result['message']);
+        $this->assertStringContainsString('re-point this domain', $result['message'], 'the failure says exactly how to fix it');
+        $this->assertSame([], $module->calls, 'no registrar call goes out under an unresolvable name');
+    }
+
+    public function test_a_recognised_registrar_without_credentials_is_refused_before_any_api_call(): void
+    {
+        // Migration 0105 seeds the resellerclub row unconfigured — the exact
+        // state after a WHMCS import whose rows point at 'resellerclub'.
+        $module = new FakeRegistrarModule();
+        $hooks = new HookDispatcher();
+        $modules = new ModuleManager($hooks);
+        $modules->register(RegistrarModule::class, 'resellerclub', $module);
+        $service = new DomainService($this->domains, $this->registrars, $modules, $hooks, new ClientRepository($this->db), $this->db, new ActivityLogger($this->db), new \CodeVault\Clients\ClientContactRepository($this->db));
+
+        $domainId = $this->domains->create([
+            'client_id' => $this->clientId,
+            'domain_name' => 'imported-unconfigured.test',
+            'registrar_slug' => 'resellerclub',
+            'status' => 'active',
+            'next_due_date' => (new DateTimeImmutable('+1 year'))->format('Y-m-d'),
+            'amount' => 12.99,
+        ]);
+
+        $result = $service->sync($domainId);
+
+        $this->assertFalse($result['success']);
+        $this->assertStringContainsString('no API credentials configured', $result['message']);
+        $this->assertStringContainsString('Domain Registrars', $result['message']);
+        $this->assertSame([], $module->calls, 'the call would have gone out with blank auth — refuse it instead');
+    }
 }
