@@ -375,7 +375,13 @@ final class AcceptOrderJob implements Job
             $mail->sendTemplate('domain_registered', $clientEmail, [
                 'first_name' => (string) ($client['first_name'] ?? ''),
                 'domain_name' => (string) $domain['domain_name'],
-                'registrar' => (string) ($domain['registrar_slug'] ?? ''),
+                // This template goes to the CLIENT, and to a client this
+                // platform IS the registrar — the raw registrar slug (an
+                // upstream API provider brand, or a WHMCS-imported module
+                // name like "DomainsReseller") must not appear in the
+                // "registered with {{registrar}}" sentence. The admin
+                // templates keep the real slug for diagnosis.
+                'registrar' => brand_name(),
                 'registration_date' => (string) ($domain['registration_date'] ?? ''),
                 'renewal_date' => (string) ($domain['expiry_date'] ?? ''),
                 'client_domains_url' => $appUrl . '/client/domains',

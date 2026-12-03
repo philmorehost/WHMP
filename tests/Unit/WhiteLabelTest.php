@@ -26,13 +26,37 @@ final class WhiteLabelTest extends TestCase
                 'Could not reach the Nocix API.',
                 'Could not reach the server provider API.',
             ],
+            'registrar api error' => [
+                'Could not reach the ResellerClub API.',
+                'Could not reach the registrar API.',
+            ],
+            'registrar epp failure' => [
+                'Could not extract EPP code from Upperlink response.',
+                'Could not extract EPP code from the registrar response.',
+            ],
+            'registrar brand mid-sentence' => [
+                'Missing ConnectReseller domain ID — could not fetch domain ID from registrar.',
+                'Missing the registrar domain ID — could not fetch domain ID from registrar.',
+            ],
+            'registrar provider brand go54' => [
+                'GO54 reports the transfer as refused.',
+                'the registrar reports the transfer as refused.',
+            ],
+            'branded addon module name' => [
+                'Unknown registrar module "DomainsReseller" for this domain.',
+                'Unknown registrar module "the registrar" for this domain.',
+            ],
+            'namecheap brand' => [
+                'Namecheap did not return an expiry for this domain.',
+                'the registrar did not return an expiry for this domain.',
+            ],
             'http error explanation' => [
                 'InterServer API error (HTTP 500).',
                 'the server provider API error (HTTP 500).',
             ],
             'portal host' => [
                 'Reload it in the my.nocix.net portal.',
-                'Reload it in the provider portal portal.',
+                'Reload it in the provider portal.',
             ],
             'old manage host' => [
                 'Could not reach manage.nocix.net',

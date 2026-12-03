@@ -6,6 +6,7 @@ namespace CodeVault\Domains;
 
 use CodeVault\Clients\ClientAuthGuard;
 use CodeVault\Clients\ClientContactRepository;
+use CodeVault\Provisioning\WhiteLabel;
 use CodeVault\Request;
 use CodeVault\Response;
 use CodeVault\View;
@@ -62,8 +63,8 @@ final class ClientDomainController
             'clientContacts' => $this->contacts->forClient((int) $client['id']),
             'registrantContact' => json_decode((string) ($domain['contact_data'] ?? '[]'), true) ?: [],
             'registrantContactId' => (int) ($domain['contact_id'] ?? 0),
-            'msg' => $request->query('msg'),
-            'error' => $request->query('error'),
+            'msg' => $this->clientMessage((string) $request->query('msg', '')),
+            'error' => $this->clientMessage((string) $request->query('error', '')),
         ]);
     }
 
@@ -115,10 +116,10 @@ final class ClientDomainController
         $result = $this->domainService->saveContactInfo($id, $contact, $contactId);
 
         if ($result['success']) {
-            return Response::redirect("/client/domains/{$id}?msg=" . urlencode((string) ($result['message'] ?? 'Registrant contact saved.')));
+            return Response::redirect("/client/domains/{$id}?msg=" . urlencode($this->clientMessage((string) ($result['message'] ?? 'Registrant contact saved.'))));
         }
 
-        return Response::redirect("/client/domains/{$id}?error=" . urlencode((string) $result['message']));
+        return Response::redirect("/client/domains/{$id}?error=" . urlencode($this->clientMessage((string) $result['message'])));
     }
 
     /** @return array<string, string> */
@@ -148,10 +149,10 @@ final class ClientDomainController
         $result = $this->domainService->setLock((int) $domain['id'], !$domain['registrar_lock_enabled']);
 
         if (!$result['success']) {
-            return Response::redirect("/client/domains/{$domain['id']}?error=" . urlencode($result['message']));
+            return Response::redirect("/client/domains/{$domain['id']}?error=" . urlencode($this->clientMessage((string) $result['message'])));
         }
 
-        return Response::redirect("/client/domains/{$domain['id']}?msg=" . urlencode($result['message']));
+        return Response::redirect("/client/domains/{$domain['id']}?msg=" . urlencode($this->clientMessage((string) $result['message'])));
     }
 
     public function toggleIdProtection(Request $request, array $params): Response
@@ -165,10 +166,10 @@ final class ClientDomainController
         $result = $this->domainService->setIdProtection((int) $domain['id'], !$domain['id_protection_enabled']);
 
         if (!$result['success']) {
-            return Response::redirect("/client/domains/{$domain['id']}?error=" . urlencode($result['message']));
+            return Response::redirect("/client/domains/{$domain['id']}?error=" . urlencode($this->clientMessage((string) $result['message'])));
         }
 
-        return Response::redirect("/client/domains/{$domain['id']}?msg=" . urlencode($result['message']));
+        return Response::redirect("/client/domains/{$domain['id']}?msg=" . urlencode($this->clientMessage((string) $result['message'])));
     }
 
     public function saveNameservers(Request $request, array $params): Response
@@ -191,10 +192,10 @@ final class ClientDomainController
         $result = $this->domainService->saveNameservers((int) $domain['id'], $ns);
 
         if (!$result['success']) {
-            return Response::redirect("/client/domains/{$domain['id']}?error=" . urlencode($result['message']));
+            return Response::redirect("/client/domains/{$domain['id']}?error=" . urlencode($this->clientMessage((string) $result['message'])));
         }
 
-        return Response::redirect("/client/domains/{$domain['id']}?msg=" . urlencode($result['message']));
+        return Response::redirect("/client/domains/{$domain['id']}?msg=" . urlencode($this->clientMessage((string) $result['message'])));
     }
 
     public function addChildNameserver(Request $request, array $params): Response
@@ -211,10 +212,10 @@ final class ClientDomainController
         $result = $this->domainService->addChildNameserver((int) $domain['id'], $hostname, $ip);
 
         if (!$result['success']) {
-            return Response::redirect("/client/domains/{$domain['id']}?error=" . urlencode($result['message']));
+            return Response::redirect("/client/domains/{$domain['id']}?error=" . urlencode($this->clientMessage((string) $result['message'])));
         }
 
-        return Response::redirect("/client/domains/{$domain['id']}?msg=" . urlencode($result['message']));
+        return Response::redirect("/client/domains/{$domain['id']}?msg=" . urlencode($this->clientMessage((string) $result['message'])));
     }
 
     public function deleteChildNameserver(Request $request, array $params): Response
@@ -228,7 +229,7 @@ final class ClientDomainController
         $childNsId = (int) $params['child_id'];
         $result = $this->domainService->deleteChildNameserver((int) $domain['id'], $childNsId);
 
-        return Response::redirect("/client/domains/{$domain['id']}?msg=" . urlencode($result['message']));
+        return Response::redirect("/client/domains/{$domain['id']}?msg=" . urlencode($this->clientMessage((string) $result['message'])));
     }
 
     public function addDnsRecord(Request $request, array $params): Response
@@ -248,10 +249,10 @@ final class ClientDomainController
         $result = $this->domainService->addDnsRecord((int) $domain['id'], $type, $name, $content, $priority, $ttl);
 
         if (!$result['success']) {
-            return Response::redirect("/client/domains/{$domain['id']}?error=" . urlencode($result['message']));
+            return Response::redirect("/client/domains/{$domain['id']}?error=" . urlencode($this->clientMessage((string) $result['message'])));
         }
 
-        return Response::redirect("/client/domains/{$domain['id']}?msg=" . urlencode($result['message']));
+        return Response::redirect("/client/domains/{$domain['id']}?msg=" . urlencode($this->clientMessage((string) $result['message'])));
     }
 
     public function deleteDnsRecord(Request $request, array $params): Response
@@ -265,7 +266,7 @@ final class ClientDomainController
         $recordId = (int) $params['record_id'];
         $result = $this->domainService->deleteDnsRecord((int) $domain['id'], $recordId);
 
-        return Response::redirect("/client/domains/{$domain['id']}?msg=" . urlencode($result['message']));
+        return Response::redirect("/client/domains/{$domain['id']}?msg=" . urlencode($this->clientMessage((string) $result['message'])));
     }
 
     public function eppCode(Request $request, array $params): Response
@@ -283,7 +284,7 @@ final class ClientDomainController
         return $this->page('domains.client-show', [
             'domain' => $this->domains->find($id) ?: $domain,
             'eppCode' => $result['success'] ? $result['eppCode'] : null,
-            'eppError' => $result['success'] ? null : $result['message'],
+            'eppError' => $result['success'] ? null : $this->clientMessage((string) $result['message']),
             'childNameservers' => $this->domainService->getChildNameservers($id),
             'dnsRecords' => $this->domainService->getDnsRecords($id),
             // The contact block lower on the page reads these — this render
@@ -293,13 +294,27 @@ final class ClientDomainController
             'clientContacts' => $client !== null ? $this->contacts->forClient((int) $client['id']) : [],
             'registrantContact' => json_decode((string) ($domain['contact_data'] ?? '[]'), true) ?: [],
             'registrantContactId' => (int) ($domain['contact_id'] ?? 0),
-            'msg' => $result['success'] ? $result['message'] : null,
+            'msg' => $result['success'] ? $this->clientMessage((string) $result['message']) : null,
             // The view renders $error beside $msg; show() passes the query
             // flash, this action has none of its own (failures surface as
             // $eppError) — but omitting the key used to log an "Undefined
             // variable $error" warning on every EPP render.
             'error' => null,
         ]);
+    }
+
+    /**
+     * Every registrar/module message that reaches a client — a redirect flash
+     * or page data on the client domain pages — passes through here first.
+     * Module failures routinely name the upstream API provider ("Could not
+     * reach the ResellerClub API", "Could not extract EPP code from
+     * Upperlink response"); this platform's clients buy domains from US, so
+     * the provider is white-labelled out, exactly like the server-provider
+     * names the service pages scrub. Admin surfaces keep the real names.
+     */
+    private function clientMessage(string $message): string
+    {
+        return WhiteLabel::text($message);
     }
 
     /** @return array<string, mixed>|null */

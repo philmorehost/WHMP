@@ -9,6 +9,7 @@ use CodeVault\Billing\CurrencyService;
 use CodeVault\Cart\Cart;
 use CodeVault\Clients\ClientAuthGuard;
 use CodeVault\Database;
+use CodeVault\Provisioning\WhiteLabel;
 use CodeVault\Request;
 use CodeVault\Response;
 use CodeVault\View;
@@ -299,10 +300,14 @@ final class DomainRegistrationController
         $formattedPrice = $currencyService->format($price, $currency);
         $formattedTransferPrice = $currencyService->format($transferPrice, $currency);
 
+        // The availability JSON is rendered by the client's domain-search
+        // page: module failure messages can name the upstream registrar API
+        // provider ("Upperlink API error (HTTP 200)"), which is
+        // white-labelled out — to a client, this platform IS the registrar.
         return Response::json([
             'checked' => $check['success'],
             'available' => $check['available'],
-            'message' => $check['message'],
+            'message' => WhiteLabel::text((string) $check['message']),
             'price' => $price,
             'transfer_price' => $transferPrice,
             'formatted_price' => $formattedPrice,

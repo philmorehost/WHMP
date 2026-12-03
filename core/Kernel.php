@@ -1818,7 +1818,10 @@ class Kernel
                     'ticket_id' => (string) $ticketId,
                     'ticket_subject' => $ticket['subject'],
                     'client_name' => $clientName,
-                    'reply_message' => nl2br(e($reply['message'])),
+                    // The reply email is client-facing: white-label any
+                    // upstream provider names the staff reply quotes (the
+                    // admin-facing notification keeps the original text).
+                    'reply_message' => nl2br(e(\CodeVault\Provisioning\WhiteLabel::text((string) $reply['message']))),
                     'company_name' => $companyName,
                 ], !empty($ticket['client_id']) ? (int) $ticket['client_id'] : null);
             } elseif ($authorType === 'client') {
