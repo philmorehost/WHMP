@@ -334,15 +334,18 @@ final class PaymentCallbackController
 
         $captureAmount = $this->currency->crossConvert($shownAmount, $invoiceCode, $gatewayCurrency);
 
-        $baseCode = $this->currency->codeFor(null);
-
         $this->writeGatewayLog(
             $slug, $invoiceId, $clientId, 'INITIATING',
-            // Every figure carries its own currency: stored totals are in the
-            // BASE unit, the invoice shows its own currency, and the gateway
-            // charges in its own — the same three numbers used to print
-            // WITHOUT units, which read as one amount drifting.
-            "Stored remaining: {$remaining} {$baseCode}"
+            // Every figure is fully explained: what is on record for the
+            // invoice, WHICH currency the invoice is denominated in and at
+            // what locked rate (the display is stored × rate — invoices
+            // created under the "denominate, don't convert" model carry
+            // rate 1.0 and store client-currency amounts, so a bare base
+            // currency label on the stored figure used to read as a huge
+            // undercharge that wasn't one), what the client is shown, and
+            // what the gateway is actually charged. Same three numbers as
+            // before, now unambiguous.
+            "Stored remaining: {$remaining} (invoice currency {$invoiceCode}, locked rate " . (string) round($invoiceRate, 6) . ')'
             . " → Client sees: {$shownAmount} {$invoiceCode}"
             . " → Charged at gateway: {$captureAmount} {$gatewayCurrency}"
             . ", ref={$reference}"

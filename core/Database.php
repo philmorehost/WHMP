@@ -65,9 +65,61 @@ class Database
     public function statement(string $sql, array $bindings = []): PDOStatement
     {
         $stmt = $this->connection()->prepare($sql);
-        $stmt->execute($bindings);
+
+        try {
+            $stmt->execute($bindings);
+        } catch (\PDOException $e) {
+            throw self::explained($e, $sql);
+        }
 
         return $stmt;
+    }
+
+    /**
+     * Re-throws a PDOException with the two failure classes that otherwise
+     * reach the error log as bare "SQLSTATE[HY000]: General error" lines and
+     * send whoever reads it in circles:
+     *
+     *  - error 1881: the MySQL server was STARTED with innodb_force_recovery
+     *    > 0 (nearly always after a crash/corruption scare), which refuses
+     *    every InnoDB write. No application change can lift it — the server
+     *    must finish recovery and be restarted normally. The enriched
+     *    message says exactly that, so the log entry is a runbook pointer
+     *    instead of a mystery. (Live case: every client-registration OTP
+     *    write fatalling with "General error: 1881" for days.)
+     *  - SQLSTATE 2006/2013: the server connection died mid-statement
+     *    (restart, crash, timeout) — a restart hint saves the first
+     *    diagnostic round.
+     *
+     * The exception class is preserved (PDOException, same SQLSTATE code) so
+     * every existing catch site keeps working unchanged.
+     */
+    private static function explained(\PDOException $e, string $sql): \PDOException
+    {
+        $info = $e->errorInfo ?? [];
+        $driverCode = (int) ($info[1] ?? 0);
+        $message = (string) $e->getMessage();
+
+        if ($driverCode === 1881 || str_contains($message, 'innodb_force_recovery')) {
+            return new \PDOException(
+                'Database write refused: the MySQL server is running in InnoDB forced-recovery mode'
+                . ' (innodb_force_recovery > 0), which rejects every write — the application cannot lift this.'
+                . ' Complete the InnoDB recovery, then restart MySQL WITHOUT innodb_force_recovery (or set it to 0).'
+                . ' Original error: ' . $message,
+                (int) $e->getCode()
+            );
+        }
+
+        $sqlstate = (string) ($info[0] ?? $e->getCode());
+        if ($sqlstate === '2006' || $sqlstate === '2013' || str_contains($message, 'MySQL server has gone away')) {
+            return new \PDOException(
+                'Database connection lost during the query (the MySQL server likely restarted, crashed, or timed out).'
+                . ' Original error: ' . $message,
+                (int) $e->getCode()
+            );
+        }
+
+        return $e;
     }
 
     public function select(string $sql, array $bindings = []): array
