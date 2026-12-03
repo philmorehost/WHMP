@@ -337,7 +337,20 @@ final class ClientAuthController
         }
 
         $this->session->set(self::PENDING_REGISTRATION_SESSION_KEY, $pending);
-        $this->sendRegistrationOtp($email, $firstName, $request->ip());
+
+        if (!$this->sendRegistrationOtp($email, $firstName, $request->ip())) {
+            // The OTP write (or the send) failed — historically a raw fatal
+            // when the database was degraded (e.g. InnoDB forced-recovery
+            // mode refusing every write). The visitor gets a calm retry
+            // message instead of a blank page; the underlying cause is in
+            // the error log via sendRegistrationOtp().
+            return $this->page('client-auth.register', [
+                'error' => 'We could not send your verification code right now. Please try again in a few minutes — if it keeps failing, please contact support.',
+                'refCode' => $refCode,
+                'googleUser' => $googleUser,
+                'googleClientId' => $this->googleClientId(),
+            ]);
+        }
 
         return Response::redirect('/client/register/verify');
     }
@@ -408,7 +421,13 @@ final class ClientAuthController
             ]);
         }
 
-        $this->sendRegistrationOtp($email, (string) $pending['firstName'], $request->ip());
+        if (!$this->sendRegistrationOtp($email, (string) $pending['firstName'], $request->ip())) {
+            return $this->page('client-auth.register-verify', [
+                'email' => $email,
+                'error' => 'We could not send your verification code right now. Please try again in a few minutes — if it keeps failing, please contact support.',
+                'resent' => false,
+            ]);
+        }
 
         return Response::redirect('/client/register/verify?resent=1');
     }
@@ -527,16 +546,32 @@ final class ClientAuthController
         }
     }
 
-    private function sendRegistrationOtp(string $email, string $firstName, string $ip): void
+    /**
+     * Issues and emails the registration code. Returns FALSE when either
+     * step failed (database degraded, mail transport down) instead of
+     * letting the exception fatal the request — callers render a friendly
+     * retry message, and the real cause is logged here. Never leaks the
+     * underlying error to the visitor.
+     */
+    private function sendRegistrationOtp(string $email, string $firstName, string $ip): bool
     {
-        $code = $this->registrationOtps->issue($email, $ip);
+        try {
+            $code = $this->registrationOtps->issue($email, $ip);
 
-        $this->mail->sendTemplate('client_registration_otp', $email, [
-            'first_name' => $firstName !== '' ? $firstName : 'there',
-            'code' => $code,
-            'expiry_minutes' => (string) ClientRegistrationOtpRepository::EXPIRY_MINUTES,
-            'company_name' => brand_name(),
-        ]);
+            $this->mail->sendTemplate('client_registration_otp', $email, [
+                'first_name' => $firstName !== '' ? $firstName : 'there',
+                'code' => $code,
+                'expiry_minutes' => (string) ClientRegistrationOtpRepository::EXPIRY_MINUTES,
+                'company_name' => brand_name(),
+            ]);
+        } catch (\Throwable $e) {
+            error_log('[CodeVault] Could not issue/send the registration OTP for ' . $email . ': '
+                . get_class($e) . ': ' . $e->getMessage());
+
+            return false;
+        }
+
+        return true;
     }
 
     public function logout(Request $request): Response
@@ -599,7 +634,17 @@ final class ClientAuthController
         // anti-enumeration property is preserved.
         if ($client !== null && !$this->resetTokens->recentlyIssued(self::RESET_ACCOUNT_TYPE, (int) $client['id'])) {
             $issued = $this->resetToken->generate();
-            $this->resetTokens->issue(self::RESET_ACCOUNT_TYPE, (int) $client['id'], $issued['hash']);
+
+            try {
+                $this->resetTokens->issue(self::RESET_ACCOUNT_TYPE, (int) $client['id'], $issued['hash']);
+            } catch (\Throwable $e) {
+                // Same degraded-database class as the registration OTP write:
+                // never fatal the request. The response stays identical
+                // (anti-enumeration), so the visitor simply sees "if that
+                // email exists…" and can retry when the database is healthy.
+                error_log('[CodeVault] Could not issue the password-reset token: '
+                    . get_class($e) . ': ' . $e->getMessage());
+            }
 
             $baseUrl = rtrim((string) $this->config->env('APP_URL', ''), '/');
             $resetUrl = "{$baseUrl}/client/password/reset/{$issued['token']}";

@@ -2182,7 +2182,31 @@ class Kernel
             }
         }
 
-        return SecurityHeaders::apply($router->dispatch($request));
+        // Last-resort handler: an uncaught failure (a database write refused
+        // because the server is in InnoDB forced-recovery mode, a MySQL
+        // outage, any unforeseen fatal) used to escape as a raw PHP fatal —
+        // a blank page or a bare stack trace for the visitor, and just the
+        // exception text in the log. It is logged here in full and the
+        // visitor gets a calm, honest "try again shortly" page instead.
+        // error_log keeps the complete class + message so the weekly health
+        // report still sees the underlying cause verbatim.
+        try {
+            return SecurityHeaders::apply($router->dispatch($request));
+        } catch (\Throwable $e) {
+            error_log('[CodeVault] Unhandled exception serving ' . $request->method() . ' ' . $request->path()
+                . ': ' . get_class($e) . ': ' . $e->getMessage()
+                . ' in ' . $e->getFile() . ':' . $e->getLine());
+
+            return SecurityHeaders::apply(Response::html(
+                '<!doctype html><meta charset="utf-8"><title>Temporarily unavailable</title>'
+                . '<div style="font-family:system-ui,sans-serif;max-width:36rem;margin:6rem auto;padding:0 1.5rem;text-align:center;">'
+                . '<h1 style="font-size:1.4rem;">We&rsquo;re having technical difficulties</h1>'
+                . '<p style="color:#475569;">This could not be completed right now — the service is temporarily unavailable.'
+                . ' Please try again in a few minutes. If it keeps failing, our team is already on it.</p>'
+                . '<p style="color:#94a3b8;font-size:.85rem;">Reference: ' . htmlspecialchars((string) time(), ENT_QUOTES) . '</p></div>',
+                503
+            ));
+        }
     }
 
     /**

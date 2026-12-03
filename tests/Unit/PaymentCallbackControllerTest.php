@@ -268,8 +268,8 @@ final class PaymentCallbackControllerTest extends DatabaseTestCase
     {
         $currency = new CurrencyService(new CurrencyRepository($this->db));
         $invoice = $this->invoices->find($this->invoiceId);
-        $baseCode = $currency->codeFor(null);
         $invoiceCode = $currency->codeFor($invoice['currency_id'] !== null ? (int) $invoice['currency_id'] : null);
+        $lockedRate = (string) round((float) $invoice['currency_rate'], 6);
         $expectedCapture = $currency->crossConvert(25.5, $invoiceCode, 'NGN');
 
         $this->http->respondWith(200, json_encode([
@@ -280,7 +280,10 @@ final class PaymentCallbackControllerTest extends DatabaseTestCase
         $this->controller->initiate($this->request(), ['id' => (string) $this->invoiceId, 'gateway' => 'paystack']);
 
         $line = $this->lastGatewayLogLineFor($this->invoiceId, 'INITIATING');
-        $this->assertStringContainsString("Stored remaining: 25.5 {$baseCode}", $line);
+        // The stored figure is explained by the invoice's own currency AND
+        // its locked rate (display = stored × rate) — a base-currency label
+        // here read a rate-1.0 naira invoice as a huge USD undercharge.
+        $this->assertStringContainsString("Stored remaining: 25.5 (invoice currency {$invoiceCode}, locked rate {$lockedRate})", $line);
         $this->assertStringContainsString("Client sees: 25.5 {$invoiceCode}", $line);
         $this->assertStringContainsString("Charged at gateway: {$expectedCapture} NGN", $line);
     }
