@@ -478,7 +478,8 @@ $id = (int) $ticket['id'];
                     </div>
                 </div>
 
-                <p class="message__content"><?= e($reply['message']) ?></p>
+                <?php // Staff replies are white-labelled for the client the same way every other client-facing surface is — a reply that quotes a module error keeps its meaning but loses the upstream provider's name. (The admin ticket view keeps the real names.) ?>
+                <p class="message__content"><?= e(\CodeVault\Provisioning\WhiteLabel::text((string) $reply['message'])) ?></p>
 
                 <?php if (!empty($replyAttachments)): ?>
                     <div class="message__attachments">

@@ -9,6 +9,7 @@ use CodeVault\Database;
 use CodeVault\Domains\DomainPricingRepository;
 use CodeVault\Domains\DomainSettings;
 use CodeVault\Domains\RegistrarRepository;
+use CodeVault\Domains\RegistrarSlugResolver;
 use DateTimeImmutable;
 use PDO;
 
@@ -640,15 +641,14 @@ final class WhmcsImportService
                         $domainName = strtolower(trim((string) $row['domain']));
                         $tld = substr($domainName, (int) strpos($domainName, '.') + 1);
 
-                        $status = 'pending';
-                        $whmcsStatus = strtolower((string) ($row['status'] ?? ''));
-                        if ($whmcsStatus === 'active') {
-                            $status = 'active';
-                        } elseif ($whmcsStatus === 'expired') {
-                            $status = 'expired';
-                        } elseif ($whmcsStatus === 'cancelled') {
-                            $status = 'cancelled';
-                        }
+                        // WHMCS's full domain status set, mapped onto this
+                        // app's ENUM. Previously only Active/Expired/Cancelled
+                        // were recognised and everything else — including
+                        // Grace and Redemption — fell through to 'pending',
+                        // which hid the domain's real state AND silenced the
+                        // status-keyed jobs (domain sync, renewal billing)
+                        // that never saw it again.
+                        $status = self::mapWhmcsDomainStatus((string) ($row['status'] ?? ''));
 
                         $localClientId = $clientMap[$whmcsUserId];
                         $clientRate = $clientRateMap[$localClientId] ?? 1.0000;
@@ -664,7 +664,7 @@ final class WhmcsImportService
                                     $localClientId,
                                     $domainName,
                                     $tld,
-                                    ($row['registrar'] ?: 'local'),
+                                    self::mapWhmcsRegistrarSlug((string) ($row['registrar'] ?? '')),
                                     $status,
                                     $row['registrationdate'] ?: null,
                                     $row['expirydate'] ?: null,
@@ -1515,5 +1515,48 @@ final class WhmcsImportService
         }
 
         return null;
+    }
+
+    /**
+     * WHMCS's full tbldomains.status set → this app's domains.status ENUM.
+     * WHMCS statuses per its own documentation: Active, Pending, Pending
+     * Transfer, Expired, Cancelled, Grace, Redemption, Transferred Away.
+     * Anything unrecognised lands on 'pending', the same honest default the
+     * local registration flow uses for "not yet live".
+     */
+    public static function mapWhmcsDomainStatus(string $whmcsStatus): string
+    {
+        return match (strtolower(trim($whmcsStatus))) {
+            'active' => 'active',
+            'pending transfer' => 'pending',
+            'expired' => 'expired',
+            'cancelled' => 'cancelled',
+            'grace' => 'grace',
+            'redemption' => 'redemption',
+            'transferred away' => 'transferred_away',
+            default => 'pending',
+        };
+    }
+
+    /**
+     * tbldomains.registrar holds the WHMCS registrar MODULE's name, which in
+     * the Domains-Reseller addon ecosystem is provider-branded (the addon
+     * documentation is explicit that providers customise the module's folder
+     * name). Storing that string verbatim produced rows nothing could
+     * manage — "Unknown registrar module" on every sync/renew. Resolve it
+     * to this app's module slug at import time; a name no family claims is
+     * stored as-is so it stays visible and the admin can re-point the
+     * domain deliberately. Empty → 'local' (matches the pre-existing
+     * behaviour for WHMCS rows with no registrar at all).
+     */
+    public static function mapWhmcsRegistrarSlug(string $whmcsRegistrar): string
+    {
+        $raw = trim($whmcsRegistrar);
+
+        if ($raw === '') {
+            return 'local';
+        }
+
+        return RegistrarSlugResolver::resolve($raw) ?: $raw;
     }
 }

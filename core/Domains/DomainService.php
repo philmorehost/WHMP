@@ -185,6 +185,11 @@ final class DomainService
             'registrar' => $config,
             'client' => $client ?? [],
             'registrarClientId' => $client['registrar_client_id'] ?? null,
+            // The registrant-contact id this domain already has at the
+            // registrar (null on a first registration) — modules reuse it
+            // instead of creating a duplicate contact, and report a newly
+            // resolved one back for persistence below.
+            'registrarContactId' => $domain['registrar_contact_id'] ?? null,
             'nameservers' => $nameservers,
             'contacts' => $contact,
         ]);
@@ -201,6 +206,13 @@ final class DomainService
         // reuses it instead of creating a duplicate customer.
         if (isset($result['registrarClientId']) && $client !== null) {
             $this->clients->updateRegistrarClientId((int) $client['id'], (string) $result['registrarClientId']);
+        }
+
+        // A contact id the module resolved (looked up or created while
+        // assigning the registrant) is persisted the same way, so the next
+        // registration/save/edit for this domain reuses that exact contact.
+        if (isset($result['registrarContactId'])) {
+            $this->domains->updateContactId($domainId, (string) $result['registrarContactId']);
         }
 
         $registrationDate = $result['registrationDate'] ?? date('Y-m-d');
@@ -289,6 +301,12 @@ final class DomainService
             // own details rather than failing the renewal outright.
             'client' => $client ?? [],
             'registrarClientId' => $client['registrar_client_id'] ?? null,
+            // The expiry the domain currently carries locally. ResellerClub's
+            // renew API needs it as the exp-date concurrency guard; modules
+            // that fetch the new expiry compare against it so a stale read
+            // (registry not yet propagated) can never move the local date
+            // backwards or leave it unchanged after a paid renewal.
+            'currentExpiry' => $domain['expiry_date'] ?? null,
         ]);
 
         // Persist a customer ID the registrar resolved for us, exactly as
@@ -544,6 +562,79 @@ final class DomainService
      *        to use as the registrant ("on behalf of"), or null for a custom
      *        contact carried in $contact.
      */
+    /**
+     * The registrant a register() call would actually submit for this domain
+     * (saved contact_data, else the owning client's own details), plus the
+     * required fields that are empty. Admin surfaces use this to warn BEFORE
+     * the registrar rejects the order for an incomplete registrant — the
+     * failure mode every registrar has, phrased differently each time.
+     *
+     * @return array{contact: array<string, string>, missing: array<int, string>}
+     */
+    public function registrantForDomain(int $domainId): array
+    {
+        [$domain, , , $error] = $this->context($domainId);
+
+        if ($error !== null) {
+            return ['contact' => [], 'missing' => []];
+        }
+
+        $client = $this->clients->find((int) $domain['client_id']);
+        $contact = $this->decodeContact($domain['contact_data'] ?? null);
+
+        if ($contact === []) {
+            $contact = $this->contactFromClient($client ?? []);
+        }
+
+        $contact = $this->expandContactForRegistrar($contact);
+
+        $missing = [];
+        $labels = [
+            'name' => 'name',
+            'email' => 'email address',
+            'address1' => 'address',
+            'city' => 'city',
+            'postcode' => 'ZIP/postal code',
+            'country' => 'country',
+            'phone' => 'phone number',
+        ];
+
+        foreach ($labels as $key => $label) {
+            if (trim((string) ($contact[$key] ?? '')) === '') {
+                $missing[] = $label;
+            }
+        }
+
+        return ['contact' => $contact, 'missing' => $missing];
+    }
+
+    /**
+     * Why an automated registration attempt must not be sent to the registrar
+     * yet, or null when the registrant is complete. The admin Register button
+     * has blocked on this (registrantForDomain above) since the flow was
+     * built — but order acceptance, checkout autosetup and the paid-invoice
+     * hook all call register() directly, so an incomplete client profile
+     * reached the registrar anyway and died mid-order on its opaque
+     * validation error (ConnectReseller answered HTTP 400 to a registrant
+     * with no country) — often AFTER creating half the side records (a
+     * customer, a country-less contact) on the reseller account.
+     *
+     * Callers record this message on the domain (recordProvisioningError) so
+     * the domain page banner and the admin Register retry button take over.
+     */
+    public function registrantIncomplete(int $domainId): ?string
+    {
+        $registrant = $this->registrantForDomain($domainId);
+
+        if ($registrant['missing'] === []) {
+            return null;
+        }
+
+        return 'Cannot submit the registration yet — the registrant contact is missing: '
+            . implode(', ', $registrant['missing'])
+            . ". Fill them in on this domain's Contact page (or the client's profile), then register again.";
+    }
+
     public function saveContactInfo(int $domainId, array $contact, ?int $contactId = null): array
     {
         [$domain, $module, $config, $error] = $this->context($domainId);
@@ -937,20 +1028,13 @@ final class DomainService
 
     private function resolveModuleSlug(string $slug): string
     {
-        $lower = strtolower($slug);
-        if (str_contains($lower, 'upperlink')) {
-            return 'upperlink';
-        }
-        if (str_contains($lower, 'connectreseller')) {
-            return 'connectreseller';
-        }
-        if (str_contains($lower, 'resellerclub')) {
-            return 'resellerclub';
-        }
-        if (str_contains($lower, 'namecheap')) {
-            return 'namecheap';
-        }
-        return $slug;
+        // The resolver knows the registrar-module families a WHMCS import
+        // produces (the addon ecosystems store provider-branded module names
+        // in tbldomains.registrar, e.g. "DomainsReseller" for the same API
+        // our upperlink module speaks). '' means genuinely unrecognised —
+        // context() then fails with an actionable message instead of
+        // guessing a provider.
+        return RegistrarSlugResolver::resolve($slug) ?: $slug;
     }
 
     /**
@@ -975,12 +1059,32 @@ final class DomainService
         }
 
         if ($module === null) {
-            return [$domain, null, [], "Unknown registrar module \"{$rawSlug}\"."];
+            // The overwhelming source of this: domains imported from WHMCS,
+            // whose tbldomains.registrar holds the SOURCE system's registrar
+            // module name — often a provider-branded variant this app does
+            // not ship. "Unknown registrar module" alone sent admins in
+            // circles; the fix is one click away, so say where.
+            return [$domain, null, [], "Unknown registrar module \"{$rawSlug}\" for this domain. Domains imported from another billing system carry that system's registrar name — re-point this domain at the registrar that actually manages it (Admin → Domains → this domain → Registrar), then run Sync again."];
         }
 
         $config = $this->registrars->configFor($rawSlug);
         if (empty($config)) {
             $config = $this->registrars->configFor($targetSlug);
+        }
+
+        // A module that resolved but whose registrar row exists WITHOUT
+        // credentials cannot succeed: the call would go out with blank auth
+        // and come back as a confusing provider-side error (or an HTML 401
+        // page). This is the common state right after a WHMCS import — the
+        // migrations seed every shipped registrar row unconfigured — so the
+        // failure says exactly where to fill them in. The local module needs
+        // no credentials by design, and a module with no registrar row at all
+        // keeps its previous behaviour (module-specific handling, and tests
+        // register doubles without rows).
+        if ($config === [] && $targetSlug !== 'local' && $this->registrars->findBySlug($targetSlug) !== null) {
+            $name = (string) ($this->registrars->findBySlug($targetSlug)['name'] ?? $targetSlug);
+
+            return [$domain, null, [], "Registrar \"{$name}\" has no API credentials configured — set them under Admin → Domain Registrars → Configure before syncing or renewing domains at it."];
         }
 
         return [$domain, $module, $config, null];

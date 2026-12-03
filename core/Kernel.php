@@ -21,6 +21,7 @@ use CodeVault\Billing\CancellationCronJob;
 use CodeVault\Billing\OrderCancellationService;
 use CodeVault\Billing\InvoiceCancellationService;
 use CodeVault\Billing\FlutterwaveGateway;
+use CodeVault\Billing\CryptoManualGateway;
 use CodeVault\Billing\ManualGateway;
 use CodeVault\Billing\PaystackGateway;
 use CodeVault\Billing\PayhubGateway;
@@ -126,6 +127,7 @@ use CodeVault\Queue\SyncQueue;
 use CodeVault\Security\AccountLockRepository;
 use CodeVault\Security\BruteGuard;
 use CodeVault\Security\CountryRuleRepository;
+use CodeVault\Api\ApiRateLimiter;
 use CodeVault\Security\CsrfToken;
 use CodeVault\Security\GeoIpResolver;
 use CodeVault\Security\IpRuleRepository;
@@ -849,6 +851,7 @@ class Kernel
             $manager->register(GatewayModule::class, 'flutterwave', $c->make(FlutterwaveGateway::class));
             $manager->register(GatewayModule::class, 'payhub', $c->make(PayhubGateway::class));
             $manager->register(GatewayModule::class, 'plisio', $c->make(PlisioGateway::class));
+            $manager->register(GatewayModule::class, 'crypto_manual', $c->make(CryptoManualGateway::class));
             $manager->register(GatewayModule::class, 'paypal', $c->make(PaypalGateway::class));
             $manager->register(ProvisioningModule::class, 'local', $c->make(LocalProvisioningModule::class));
             $manager->register(ProvisioningModule::class, 'cpanel', $c->make(CpanelProvisioningModule::class));
@@ -1588,7 +1591,16 @@ class Kernel
 
                     if ($autosetup === 'payment') {
                         try {
-                            $domainService->register((int) $domain['id']);
+                            // Same guard as order acceptance: an incomplete
+                            // registrant is blocked here rather than being
+                            // sent to die on the registrar's validation error.
+                            $incomplete = $domainService->registrantIncomplete((int) $domain['id']);
+
+                            if ($incomplete !== null) {
+                                $domainRepo->recordProvisioningError((int) $domain['id'], $incomplete);
+                            } else {
+                                $domainService->register((int) $domain['id']);
+                            }
                         } catch (\Throwable $e) {
                             // Same rule: a registrar module throwing must not
                             // stop the remaining domains being registered.
@@ -1806,7 +1818,10 @@ class Kernel
                     'ticket_id' => (string) $ticketId,
                     'ticket_subject' => $ticket['subject'],
                     'client_name' => $clientName,
-                    'reply_message' => nl2br(e($reply['message'])),
+                    // The reply email is client-facing: white-label any
+                    // upstream provider names the staff reply quotes (the
+                    // admin-facing notification keeps the original text).
+                    'reply_message' => nl2br(e(\CodeVault\Provisioning\WhiteLabel::text((string) $reply['message']))),
                     'company_name' => $companyName,
                 ], !empty($ticket['client_id']) ? (int) $ticket['client_id'] : null);
             } elseif ($authorType === 'client') {
@@ -2009,6 +2024,26 @@ class Kernel
         /** @var SessionManager $session */
         $session = $this->container->make(SessionManager::class);
         $session->start();
+
+        // External REST API rate limiting — the docs have always advertised
+        // "429 Too many requests"; this is what enforces it, for every /api
+        // route in one place (authentication alone bounds nothing: a valid
+        // key could otherwise scrape install-wide endpoints as fast as the
+        // database would answer). Counted per source IP, BEFORE credentials
+        // are even looked at, so credential-guessing is bounded too.
+        if (str_starts_with($request->path(), '/api')) {
+            $limiter = new ApiRateLimiter($this->container->make(\CodeVault\Database::class));
+
+            if ($limiter->hit('ip:' . $request->ip())) {
+                return SecurityHeaders::apply(
+                    Response::json([
+                        'status' => 'error',
+                        'message' => 'Rate limit exceeded. Slow down and retry shortly.',
+                        'code' => 'RATE_LIMITED',
+                    ], 429)->withHeader('Retry-After', (string) ApiRateLimiter::retryAfter())
+                );
+            }
+        }
 
         if ($this->requiresCsrfCheck($request)) {
             /** @var CsrfToken $csrf */

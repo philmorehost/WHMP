@@ -38,6 +38,36 @@ final class DomainRepository
         return $this->db->select('SELECT * FROM domains WHERE order_id = ?', [$orderId]);
     }
 
+    /**
+     * How many still-pending registrations ride on each of the given orders —
+     * the "what approving this order will do" number the orders list shows so
+     * a domain-only order is recognisable before it is accepted.
+     *
+     * @param array<int, int> $orderIds
+     * @return array<int, int> order id => pending-domain count
+     */
+    public function countPendingByOrderIds(array $orderIds): array
+    {
+        $orderIds = array_values(array_unique(array_filter(array_map('intval', $orderIds), static fn ($id) => $id > 0)));
+
+        if ($orderIds === []) {
+            return [];
+        }
+
+        $placeholders = implode(',', array_fill(0, count($orderIds), '?'));
+        $rows = $this->db->select(
+            "SELECT order_id, COUNT(*) AS pending FROM domains WHERE status = 'pending' AND order_id IN ({$placeholders}) GROUP BY order_id",
+            $orderIds
+        );
+
+        $counts = [];
+        foreach ($rows as $row) {
+            $counts[(int) $row['order_id']] = (int) $row['pending'];
+        }
+
+        return $counts;
+    }
+
     /** @return array{all: int, active: int, pending: int, expired: int} */
     public function countByStatus(): array
     {
@@ -350,10 +380,27 @@ final class DomainRepository
     /** @return array<int, array<string, mixed>> */
     public function allForRegistrar(string $registrarSlug): array
     {
-        $pattern = '%' . strtolower($registrarSlug) . '%';
+        // Match the whole registrar FAMILY, not the bare slug: WHMCS-imported
+        // domains store the SOURCE system's module name (provider-branded,
+        // e.g. "DomainsReseller" for the API our upperlink module serves), so
+        // a registrar-scoped bulk sync filtered on "upperlink" silently
+        // skipped every one of them — the imported rows were invisible to
+        // the very tool meant to reconcile them. The WHERE normalises the
+        // stored slug's separators so branded spellings match too.
+        $canonical = RegistrarSlugResolver::resolve($registrarSlug) ?: strtolower(trim($registrarSlug));
+        $normalizedColumn = RegistrarSlugResolver::sqlNormalizeExpression('d.registrar_slug');
+
+        $bindings = [$registrarSlug];
+        $likeParts = [];
+
+        foreach (RegistrarSlugResolver::patterns($canonical) as $needle) {
+            $likeParts[] = "{$normalizedColumn} LIKE ?";
+            $bindings[] = '%' . $needle . '%';
+        }
+
         return $this->db->select(
-            "SELECT d.*, c.email AS client_email, c.first_name, c.last_name FROM domains d JOIN clients c ON c.id = d.client_id WHERE d.registrar_slug = ? OR LOWER(d.registrar_slug) LIKE ? ORDER BY CASE WHEN d.status = 'active' THEN 1 WHEN d.status = 'pending' THEN 2 WHEN d.status = 'expired' THEN 3 ELSE 4 END, d.id DESC",
-            [$registrarSlug, $pattern]
+            "SELECT d.*, c.email AS client_email, c.first_name, c.last_name FROM domains d JOIN clients c ON c.id = d.client_id WHERE d.registrar_slug = ? OR " . implode(' OR ', $likeParts) . " ORDER BY CASE WHEN d.status = 'active' THEN 1 WHEN d.status = 'pending' THEN 2 WHEN d.status = 'expired' THEN 3 ELSE 4 END, d.id DESC",
+            $bindings
         );
     }
 

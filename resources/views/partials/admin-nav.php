@@ -22,6 +22,7 @@ $groups = [
         '/admin/credit-notes' => 'Credit Notes',
         '/admin/billable-items' => 'Billable Items',
         '/admin/gateways' => 'Payment Gateways',
+        '/admin/crypto-payments' => 'Crypto Payments',
         '/admin/tax-rules' => 'Tax Rules',
         '/admin/currencies' => 'Currencies',
         '/admin/promotions' => 'Promotions',
@@ -42,11 +43,13 @@ $groups = [
         '/admin/products/groups' => 'Product Groups',
         '/admin/products/addons' => 'Product Add-ons',
         '/admin/configurable-options' => 'Configurable Options',
+        '/admin/bulk-pricing' => 'Bulk Price Updates',
         '/admin/import-resellerclub' => 'ResellerClub Import',
     ]],
     'Domains' => ['icon' => 'globe', 'links' => [
         '/admin/domains' => 'Domains',
         '/admin/domain-pricing' => 'Domain Pricing',
+        '/admin/bulk-pricing' => 'Bulk Price Updates',
         '/admin/registrars' => 'Registrars',
     ]],
     'Support' => ['icon' => 'support', 'links' => [

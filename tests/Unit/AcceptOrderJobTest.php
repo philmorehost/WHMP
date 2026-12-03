@@ -101,11 +101,22 @@ final class AcceptOrderJobTest extends DatabaseTestCase
             }
         });
 
+        // A COMPLETE profile: order acceptance runs the same registrant
+        // preflight the admin Register button does, and a client missing
+        // address/city/ZIP/country/phone would have the domain blocked (not
+        // sent to the registrar) — the point of the blocked-registration test
+        // below. This default client must stay registrable.
         $this->clientId = $this->clients->create([
             'email' => 'acceptee@example.test',
             'password' => 'password123',
             'first_name' => 'Accept',
             'last_name' => 'Me',
+            'address1' => '1 Registration Way',
+            'city' => 'Lagos',
+            'state' => 'Lagos',
+            'postcode' => '100001',
+            'country' => 'NG',
+            'phone' => '08012345678',
         ]);
 
         $this->adminId = (new AdminRepository($this->db))->create('ops', $this->adminEmail, 'secret123', 'Ops Admin', null);
@@ -287,6 +298,68 @@ final class AcceptOrderJobTest extends DatabaseTestCase
 
         $this->assertNull($fakeRegistrar->lastCall('register'), 'an already-registered domain must not be registered again');
         $this->assertSame('active', $this->db->selectOne('SELECT status FROM domains WHERE id = ?', [$domainId])['status']);
+    }
+
+    /**
+     * THE live failure: a client whose profile is missing registrant fields
+     * (here: no country) had the order-acceptance path send the domain to
+     * ConnectReseller anyway — the API answered HTTP 400 mid-order and left
+     * half-created side records on the reseller account. Acceptance must now
+     * run the same registrant preflight the admin Register button has: the
+     * domain is NOT sent, the exact missing fields are recorded on it, and
+     * the summary email tells the admin what to fill.
+     */
+    public function test_handle_blocks_registration_for_an_incomplete_registrant_instead_of_burning_the_attempt(): void
+    {
+        $container = \CodeVault\Support\App::container();
+
+        $incompleteClientId = $this->clients->create([
+            'email' => 'nocountry@example.test',
+            'password' => 'password123',
+            'first_name' => 'No',
+            'last_name' => 'Country',
+            // address1/city/postcode/country/phone deliberately absent.
+        ]);
+
+        (new DomainPricingRepository($this->db))->save([
+            'tld' => '.test',
+            'registrar_slug' => 'fake',
+            'register_price' => 10.0,
+            'transfer_price' => 10.0,
+            'renew_price' => 10.0,
+            'autosetup_registration' => 'payment',
+        ]);
+
+        $fakeRegistrar = new FakeRegistrarModule();
+        $container->make(ModuleManager::class)->register(RegistrarModule::class, 'fake', $fakeRegistrar);
+
+        $now = (new DateTimeImmutable())->format('Y-m-d H:i:s');
+        $orderId = (int) $this->db->insert(
+            'INSERT INTO orders (client_id, status, total, discount_amount, currency_id, currency_rate, created_at, updated_at) VALUES (?, ?, 19.99, 0.0, NULL, 1.0, ?, ?)',
+            [$incompleteClientId, 'pending', $now, $now]
+        );
+        $domainId = (new DomainRepository($this->db))->create([
+            'client_id' => $incompleteClientId,
+            'order_id' => $orderId,
+            'domain_name' => 'nocountry.test',
+            'tld' => 'test',
+            'registrar_slug' => 'fake',
+            'status' => 'pending',
+            'next_due_date' => (new DateTimeImmutable('+1 year'))->format('Y-m-d'),
+            'auto_renew' => 1,
+            'amount' => 10.0,
+        ]);
+
+        (new AcceptOrderJob($orderId, $this->adminId, '203.0.113.10'))->handle();
+
+        $this->assertNull($fakeRegistrar->lastCall('register'), 'an incomplete registrant must never reach the registrar');
+        $domain = $this->db->selectOne('SELECT * FROM domains WHERE id = ?', [$domainId]);
+        $this->assertSame('pending', $domain['status'], 'the domain stays pending until the profile is complete');
+        $this->assertStringContainsString('missing', (string) $domain['provisioning_error']);
+        $this->assertStringContainsString('country', (string) $domain['provisioning_error']);
+
+        $failureMail = array_values(array_filter($this->sentMails, static fn (array $m) => str_contains($m['html'], 'nocountry.test')));
+        $this->assertNotSame([], $failureMail, 'the admin is told why the domain was not registered');
     }
 
     /** @return array<int, array<string, mixed>> */

@@ -58,6 +58,17 @@ final class PaymentCallbackController
         $baseUrl = rtrim((string) $this->config->env('APP_URL', ''), '/');
         $clientName = trim((string) ($client['first_name'] ?? '') . ' ' . (string) ($client['last_name'] ?? ''));
 
+        // Manual crypto has no capture step: the client is sent to the
+        // instructions + proof-upload page (the USD quote is computed there,
+        // and locked when they submit). prepareCharge() above already did
+        // every auth/enabled/audience/config check, so this branch adds no
+        // way past them — it only changes what happens AFTER they pass.
+        if ($module instanceof CryptoManualGateway) {
+            $this->writeGatewayLog($slug, $invoiceId, (int) $client['id'], 'INITIATING', 'Manual crypto — client sent to the payment-instructions page.');
+
+            return Response::redirect("/client/invoices/{$invoiceId}/crypto");
+        }
+
         try {
             $result = $module->capture([
                 'config' => $prepared['config'],
@@ -244,6 +255,42 @@ final class PaymentCallbackController
             return $fail('disabled', $reason);
         }
 
+        // A gateway the admin switched off for reseller customers is not a
+        // payment option on reseller storefronts — and a hand-crafted URL
+        // must not resurrect it here. This is the single choke point both
+        // the redirect and the inline initiators go through, so the check
+        // covers every start-a-payment path. (A payment already in flight
+        // still completes: its callback is verified against the gateway,
+        // not re-authorised against the visibility flag.)
+        if ((int) ($gatewayRow['reseller_enabled'] ?? 1) !== 1 && PaymentGatewayRepository::isResellerClient($client)) {
+            $reason = "Gateway '{$slug}' is not available to reseller customers.";
+            $this->writeGatewayLog($slug, $invoiceId, $clientId, 'DISABLED', $reason);
+            return $fail('disabled', $reason);
+        }
+
+        $config = json_decode((string) ($gatewayRow['config'] ?? '{}'), true) ?: [];
+
+        // The manual crypto gateway's audience toggles (clients / resellers)
+        // are enforced at the same choke point: a hand-crafted pay URL must
+        // not reach the upload page for an audience the admin switched off.
+        if ($module instanceof CryptoManualGateway) {
+            $isStorefront = PaymentGatewayRepository::isResellerClient($client);
+            $isResellerOwner = !$isStorefront
+                && $this->db->selectOne('SELECT id FROM resellers WHERE client_id = ? LIMIT 1', [$clientId]) !== null;
+
+            if (!CryptoManualGateway::audienceAllows($config, $isStorefront, $isResellerOwner)) {
+                $reason = "Gateway '{$slug}' is not enabled for this account type.";
+                $this->writeGatewayLog($slug, $invoiceId, $clientId, 'DISABLED', $reason);
+                return $fail('disabled', $reason);
+            }
+
+            if (!CryptoManualGateway::walletAddressIsValid(CryptoManualGateway::walletAddress($config))) {
+                $reason = 'Cryptocurrency payments are not configured — no valid USDT (TRC-20) wallet address is set in Admin → Gateways.';
+                $this->writeGatewayLog($slug, $invoiceId, $clientId, 'DISABLED', $reason);
+                return $fail('disabled', $reason);
+            }
+        }
+
         $remaining = round((float) $invoice['total'] - $this->transactions->totalCompletedForInvoice($invoiceId), 2);
 
         if ($remaining <= 0) {
@@ -251,8 +298,18 @@ final class PaymentCallbackController
             return $fail('settled', 'This invoice is already paid.');
         }
 
-        $config = json_decode((string) ($gatewayRow['config'] ?? '{}'), true) ?: [];
         $gatewayCurrency = strtoupper(trim((string) ($config['gateway_currency'] ?? 'NGN'))) ?: 'NGN';
+
+        // The manual crypto gateway quotes in USD — always, exactly like the
+        // instructions page locks (the crypto amount is counted in dollars
+        // regardless of the gateway_currency default). Computing this row's
+        // log figure against the NGN default used to print "Capture: 22,500
+        // NGN" for a payment the client is quoted "$15.00" on — guaranteed
+        // amount drift in the gateway log.
+        if ($module instanceof CryptoManualGateway) {
+            $gatewayCurrency = 'USD';
+        }
+
         $reference = "cv-{$slug}-{$invoiceId}-" . bin2hex(random_bytes(6));
 
         // ── What to charge ───────────────────────────────────────────────────
@@ -277,9 +334,18 @@ final class PaymentCallbackController
 
         $captureAmount = $this->currency->crossConvert($shownAmount, $invoiceCode, $gatewayCurrency);
 
+        $baseCode = $this->currency->codeFor(null);
+
         $this->writeGatewayLog(
             $slug, $invoiceId, $clientId, 'INITIATING',
-            "Remaining: {$remaining} → Invoiced: {$shownAmount} {$invoiceCode} → Capture: {$captureAmount} {$gatewayCurrency}, ref={$reference}"
+            // Every figure carries its own currency: stored totals are in the
+            // BASE unit, the invoice shows its own currency, and the gateway
+            // charges in its own — the same three numbers used to print
+            // WITHOUT units, which read as one amount drifting.
+            "Stored remaining: {$remaining} {$baseCode}"
+            . " → Client sees: {$shownAmount} {$invoiceCode}"
+            . " → Charged at gateway: {$captureAmount} {$gatewayCurrency}"
+            . ", ref={$reference}"
         );
 
         if ($captureAmount <= 0) {
@@ -317,23 +383,46 @@ final class PaymentCallbackController
     ): void {
         $timestamp = (new \DateTimeImmutable())->format('Y-m-d H:i:s');
         $extraJson = !empty($extra) ? ' | Extra: ' . json_encode($extra, JSON_UNESCAPED_SLASHES) : '';
+        // A null client id means the row has no client behind it (e.g. an
+        // anonymous INITIATE attempt): "Client: #0" invented a client that
+        // does not exist, so those rows show a dash instead.
         $logLine = sprintf(
-            "[%s] Gateway: %s | Invoice: #%d | Client: #%d | Status: %s | Message: %s%s\n",
+            "[%s] Gateway: %s | Invoice: #%d | Client: %s | Status: %s | Message: %s%s\n",
             $timestamp,
             $slug,
             $invoiceId,
-            $clientId ?? 0,
+            $clientId !== null ? '#' . $clientId : '—',
             strtoupper($status),
             $message,
             $extraJson
         );
 
-        // 1. File log in storage/logs/payment_gateways.log
+        // 1. File log in storage/logs/payment_gateways.log — size-capped:
+        // the file used to grow without bound, and the admin gateway page
+        // reads the TAIL of it, so rotation (keep the newest ~384 KB when
+        // the file passes 512 KB) loses nothing it ever showed.
         $logDir = dirname(__DIR__, 2) . '/storage/logs';
         if (!is_dir($logDir)) {
             @mkdir($logDir, 0777, true);
         }
-        @file_put_contents($logDir . '/payment_gateways.log', $logLine, FILE_APPEND);
+        $logFile = $logDir . '/payment_gateways.log';
+
+        $size = @filesize($logFile);
+
+        if ($size !== false && $size > 512 * 1024 && ($handle = @fopen($logFile, 'r')) !== false) {
+            @fseek($handle, -384 * 1024, SEEK_END);
+            $tail = (string) stream_get_contents($handle);
+            fclose($handle);
+            // Start at a line boundary so the oldest kept entry is complete
+            // (an empty tail simply truncates the file; the new line below
+            // repopulates it).
+            $newline = strpos($tail, "\n");
+            $tail = $newline !== false ? substr($tail, $newline + 1) : '';
+
+            @file_put_contents($logFile, $tail);
+        }
+
+        @file_put_contents($logFile, $logLine, FILE_APPEND);
 
         // 2. System error_log
         error_log("[GATEWAY_LOG] {$logLine}");

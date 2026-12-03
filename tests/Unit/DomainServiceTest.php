@@ -387,6 +387,45 @@ final class DomainServiceTest extends DatabaseTestCase
         $this->assertSame('777', $renewParams['registrarClientId']);
     }
 
+    /**
+     * Modules need the expiry the renewal is made against: ResellerClub's
+     * renew API requires it as the exp-date guard, and registrar-fetched
+     * dates are only accepted when they advance past it (a registry that
+     * has not propagated yet must never move the local date backwards —
+     * or leave a paid renewal stuck on the old cycle).
+     */
+    public function test_renew_passes_the_current_expiry_to_the_registrar(): void
+    {
+        [$service, $fake] = $this->withFakeRegistrar();
+        $domainId = $this->createPendingDomainForFakeRegistrar('currentexpiry.test');
+        $this->domains->advanceRenewal($domainId, '2026-11-06', '2026-11-06');
+
+        $fake->respond('renew', ['success' => true, 'message' => 'ok']);
+        $service->renew($domainId, 1);
+
+        $this->assertSame('2026-11-06', $fake->lastCall('renew')['currentExpiry']);
+    }
+
+    /**
+     * A module returning no date must not leave the paid renewal stuck on
+     * the old expiry, and must not compute from "today" either (that eats
+     * the months still remaining before expiry). The service extends the
+     * CURRENT expiry by the renewed years — exactly what the registrar did.
+     */
+    public function test_renew_without_a_module_date_extends_the_current_expiry(): void
+    {
+        [$service, $fake] = $this->withFakeRegistrar();
+        $domainId = $this->createPendingDomainForFakeRegistrar('fallback.test');
+        $this->domains->advanceRenewal($domainId, '2026-03-01', '2026-03-01');
+
+        $fake->respond('renew', ['success' => true, 'message' => 'ok']);
+        $service->renew($domainId, 1);
+
+        $domain = $this->domains->find($domainId);
+        $this->assertSame('2027-03-01', $domain['expiry_date']);
+        $this->assertSame($domain['expiry_date'], $domain['next_due_date']);
+    }
+
     public function test_get_contact_info_passes_the_stored_registrar_contact_id(): void
     {
         [$service, $fake] = $this->withFakeRegistrar();
@@ -535,5 +574,181 @@ final class DomainServiceTest extends DatabaseTestCase
         $this->assertSame('Domain', $contacts['first_name']);
         $this->assertSame('Owner', $contacts['last_name']);
         $this->assertSame('domainowner@example.test', $contacts['email']);
+    }
+
+    public function test_register_passes_the_saved_registrar_contact_id_and_persists_a_newly_learned_one(): void
+    {
+        [$service, $fake] = $this->withFakeRegistrar();
+        $fake->respond('register', ['success' => true, 'message' => 'ok', 'registrarContactId' => '4242']);
+        $domainId = $this->createPendingDomainForFakeRegistrar('fakecontact.test');
+
+        $service->register($domainId, 1);
+
+        // First registration: no contact id known yet, and the module's
+        // answer is persisted onto the domain row (same treatment as the
+        // registrar's customer id).
+        $this->assertNull($fake->lastCall('register')['registrarContactId']);
+        $this->assertSame('4242', $this->domains->find($domainId)['registrar_contact_id']);
+
+        // A later registration passes the saved id back so the module reuses
+        // that exact contact instead of creating a duplicate.
+        $service->register($domainId, 1);
+        $this->assertSame('4242', $fake->lastCall('register')['registrarContactId']);
+    }
+
+    public function test_registrant_for_domain_reports_the_effective_registrant_and_its_missing_fields(): void
+    {
+        $domainId = $this->createPendingDomain('regcheck.test');
+
+        // The setUp client has only names + email — the profile fields a
+        // registrar needs are empty and must be reported as missing.
+        $result = $this->service->registrantForDomain($domainId);
+        $this->assertSame('Domain Owner', $result['contact']['name']);
+        $this->assertSame('domainowner@example.test', $result['contact']['email']);
+        $this->assertContains('address', $result['missing']);
+        $this->assertContains('city', $result['missing']);
+        $this->assertContains('ZIP/postal code', $result['missing']);
+        $this->assertContains('country', $result['missing']);
+        $this->assertContains('phone number', $result['missing']);
+
+        // A saved per-domain contact wins over the client profile and leaves
+        // nothing missing.
+        $this->domains->updateContactData($domainId, [
+            'name' => 'Ada Lovelace',
+            'email' => 'ada@example.test',
+            'address1' => '1 Analytical Way',
+            'city' => 'London',
+            'postcode' => 'W1',
+            'country' => 'GB',
+            'phone' => '+442012345678',
+        ]);
+
+        $result = $this->service->registrantForDomain($domainId);
+        $this->assertSame('Ada Lovelace', $result['contact']['name']);
+        $this->assertSame([], $result['missing']);
+    }
+
+
+    /**
+     * The shared preflight behind the automated registration paths (order
+     * acceptance, checkout autosetup, paid-invoice hook): a complete
+     * registrant passes, an incomplete one returns the exact message the
+     * admin Register button shows — so a missing profile field can never
+     * reach the registrar and die on its opaque validation error.
+     */
+    public function test_registrant_incomplete_reports_the_missing_fields_for_an_automated_registration(): void
+    {
+        $domainId = $this->createPendingDomain('preflight.test');
+
+        // The default fixture client has no postal details.
+        $reason = $this->service->registrantIncomplete($domainId);
+
+        $this->assertNotNull($reason);
+        $this->assertStringContainsString('missing', $reason);
+        $this->assertStringContainsString('country', $reason);
+
+        $this->db->update(
+            'UPDATE clients SET address1 = ?, city = ?, postcode = ?, country = ?, phone = ? WHERE id = ?',
+            ['1 Registration Way', 'Lagos', '100001', 'NG', '08012345678', $this->clientId]
+        );
+
+        $this->assertNull($this->service->registrantIncomplete($domainId), 'a complete profile passes the preflight');
+    }
+
+    /**
+     * WHMCS-imported domains store the source system's registrar MODULE name
+     * (provider-branded in the Domains-Reseller ecosystem). Before the
+     * family resolver, every sync/renew on such rows failed with
+     * "Unknown registrar module" — the reported "can't sync registrar,
+     * can't renew domain" for imported domains.
+     */
+    public function test_a_domain_imported_under_a_branded_whmcs_module_name_syncs_and_renews(): void
+    {
+        $this->registrars->setConfig('upperlink', ['email' => 'reseller@example.test', 'api_key' => 'secret-key']);
+        $module = new FakeRegistrarModule();
+        $module->respond('sync', ['success' => true, 'expiryDate' => '2027-06-30', 'status' => 'active', 'nameservers' => ['ns1.host.ng', 'ns2.host.ng']]);
+        $module->respond('renew', ['success' => true, 'expiryDate' => '2027-06-30']);
+
+        $hooks = new HookDispatcher();
+        $modules = new ModuleManager($hooks);
+        $modules->register(RegistrarModule::class, 'upperlink', $module);
+        $service = new DomainService($this->domains, $this->registrars, $modules, $hooks, new ClientRepository($this->db), $this->db, new ActivityLogger($this->db), new \CodeVault\Clients\ClientContactRepository($this->db));
+
+        $domainId = $this->domains->create([
+            'client_id' => $this->clientId,
+            'domain_name' => 'imported-under-branded-name.test',
+            'registrar_slug' => 'DomainsReseller',
+            'status' => 'pending',
+            'expiry_date' => (new DateTimeImmutable('+6 months'))->format('Y-m-d'),
+            'next_due_date' => (new DateTimeImmutable('+6 months'))->format('Y-m-d'),
+            'amount' => 12.99,
+        ]);
+        $storedExpiry = $this->domains->find($domainId)['expiry_date'];
+
+        $sync = $service->sync($domainId);
+        $this->assertTrue($sync['success'], 'the branded module name resolves to the upperlink family');
+        $domain = $this->domains->find($domainId);
+        $this->assertSame('2027-06-30', $domain['expiry_date'], 'the registrar expiry is persisted');
+        $this->assertSame('active', $domain['status'], 'the imported row is reconciled to the registrar status');
+        // The registrar CONFIG came from the 'upperlink' registrar row even
+        // though the domain stores 'DomainsReseller'.
+        $this->assertSame(['email' => 'reseller@example.test', 'api_key' => 'secret-key'], $module->lastCall('sync')['registrar'] ?? null);
+
+        $renew = $service->renew($domainId, 1);
+        $this->assertTrue($renew['success'], 'renew works for the imported domain too');
+        $this->assertSame('2027-06-30', $this->domains->find($domainId)['expiry_date']);
+        $this->assertSame($storedExpiry, $module->lastCall('renew')['currentExpiry'] ?? null, 'the renewal is guarded by the stored current expiry');
+    }
+
+    public function test_an_unrecognised_imported_registrar_name_fails_with_repoint_guidance(): void
+    {
+        $module = new FakeRegistrarModule();
+        $hooks = new HookDispatcher();
+        $modules = new ModuleManager($hooks);
+        $modules->register(RegistrarModule::class, 'upperlink', $module);
+        $service = new DomainService($this->domains, $this->registrars, $modules, $hooks, new ClientRepository($this->db), $this->db, new ActivityLogger($this->db), new \CodeVault\Clients\ClientContactRepository($this->db));
+
+        $domainId = $this->domains->create([
+            'client_id' => $this->clientId,
+            'domain_name' => 'imported-unknown-brand.test',
+            'registrar_slug' => 'SuperhostDomains',
+            'status' => 'pending',
+            'next_due_date' => (new DateTimeImmutable('+1 year'))->format('Y-m-d'),
+            'amount' => 12.99,
+        ]);
+
+        $result = $service->sync($domainId);
+
+        $this->assertFalse($result['success'], 'an unrecognised registrar still fails closed');
+        $this->assertStringContainsString('Unknown registrar module', $result['message']);
+        $this->assertStringContainsString('re-point this domain', $result['message'], 'the failure says exactly how to fix it');
+        $this->assertSame([], $module->calls, 'no registrar call goes out under an unresolvable name');
+    }
+
+    public function test_a_recognised_registrar_without_credentials_is_refused_before_any_api_call(): void
+    {
+        // Migration 0105 seeds the resellerclub row unconfigured — the exact
+        // state after a WHMCS import whose rows point at 'resellerclub'.
+        $module = new FakeRegistrarModule();
+        $hooks = new HookDispatcher();
+        $modules = new ModuleManager($hooks);
+        $modules->register(RegistrarModule::class, 'resellerclub', $module);
+        $service = new DomainService($this->domains, $this->registrars, $modules, $hooks, new ClientRepository($this->db), $this->db, new ActivityLogger($this->db), new \CodeVault\Clients\ClientContactRepository($this->db));
+
+        $domainId = $this->domains->create([
+            'client_id' => $this->clientId,
+            'domain_name' => 'imported-unconfigured.test',
+            'registrar_slug' => 'resellerclub',
+            'status' => 'active',
+            'next_due_date' => (new DateTimeImmutable('+1 year'))->format('Y-m-d'),
+            'amount' => 12.99,
+        ]);
+
+        $result = $service->sync($domainId);
+
+        $this->assertFalse($result['success']);
+        $this->assertStringContainsString('no API credentials configured', $result['message']);
+        $this->assertStringContainsString('Domain Registrars', $result['message']);
+        $this->assertSame([], $module->calls, 'the call would have gone out with blank auth — refuse it instead');
     }
 }

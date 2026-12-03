@@ -730,7 +730,7 @@ final class CpanelToolsService
                 return ['success' => false, 'message' => 'This DNS record changed since the page loaded. Refresh the zone and try again.', 'data' => []];
             }
 
-            $currentType = strtoupper($current['type']);
+            $currentType = strtoupper((string) ($current['type'] ?? ''));
 
             if ($currentType === 'SOA') {
                 return ['success' => false, 'message' => 'The SOA record cannot be deleted from the DNS Zone Editor.', 'data' => []];
@@ -960,7 +960,12 @@ final class CpanelToolsService
                 return $result;
             }
 
-            $rows = is_array($result['data']) ? $result['data'] : [];
+            // Every other lister here filters rows through is_array before the
+            // typed array_map callback — this one was the sole holdout, so a
+            // cPanel build returning one scalar row in list_forwarders took
+            // the whole cPanel Tools page down with a fatal TypeError.
+            $rows = is_array($result['data']) ? ($result['data']['forwarders'] ?? $result['data']) : [];
+            $rows = is_array($rows) ? array_values(array_filter($rows, 'is_array')) : [];
 
             return [
                 'success' => true,
@@ -1400,9 +1405,18 @@ final class CpanelToolsService
         ];
     }
 
-    /** @param array<string, mixed> $record */
-    private function normalizeDnsRecord(array $record): array
+    /** @param mixed $record */
+    private function normalizeDnsRecord(mixed $record): array
     {
+        // Zone-file payloads are overwhelmingly arrays (listDnsRecords
+        // filters), but this is a typed callback in an array_map over live
+        // panel data: one cPanel build returning a scalar row used to be a
+        // fatal TypeError for the whole tools page. Non-array rows degrade
+        // to a skipped placeholder instead.
+        if (!is_array($record)) {
+            return ['line' => -1, 'name' => '', 'type' => '', 'ttl' => 0, 'value' => ''];
+        }
+
         $rawValue = $record['address']
             ?? $record['cname']
             ?? $record['txtdata']

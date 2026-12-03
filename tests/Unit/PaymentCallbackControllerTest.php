@@ -6,6 +6,7 @@ namespace CodeVault\Tests\Unit;
 
 use CodeVault\Billing\CurrencyRepository;
 use CodeVault\Billing\CurrencyService;
+use CodeVault\Billing\CryptoManualGateway;
 use CodeVault\Billing\InvoiceRepository;
 use CodeVault\Billing\PaymentCallbackController;
 use CodeVault\Billing\PaymentGatewayRepository;
@@ -33,6 +34,7 @@ final class PaymentCallbackControllerTest extends DatabaseTestCase
     private PaymentGatewayRepository $gateways;
     private FakeHttpClient $http;
     private ClientAuthGuard $guard;
+    private ModuleManager $modules;
     private int $clientId;
     private int $invoiceId;
 
@@ -54,8 +56,8 @@ final class PaymentCallbackControllerTest extends DatabaseTestCase
 
         $this->http = new FakeHttpClient();
         $paystack = new PaystackGateway($this->http);
-        $modules = new ModuleManager(new HookDispatcher());
-        $modules->register(GatewayModule::class, 'paystack', $paystack);
+        $this->modules = new ModuleManager(new HookDispatcher());
+        $this->modules->register(GatewayModule::class, 'paystack', $paystack);
 
         $payments = new PaymentService($this->invoices, $this->transactions, new HookDispatcher());
         $config = new Config(sys_get_temp_dir() . '/codevault-pay-test-noenv-' . uniqid());
@@ -66,7 +68,7 @@ final class PaymentCallbackControllerTest extends DatabaseTestCase
             $this->gateways,
             $this->transactions,
             $payments,
-            $modules,
+            $this->modules,
             $config,
             $this->db,
             new \CodeVault\Billing\PaymentMethodRepository($this->db),
@@ -253,6 +255,123 @@ final class PaymentCallbackControllerTest extends DatabaseTestCase
 
         $body = json_decode((string) $this->http->lastRequest()['body'], true);
         $this->assertSame(750150, $body['amount'], 'Paystack takes kobo: ₦7,501.50 is 750150, not 1117723500');
+    }
+
+    /**
+     * The weekly AI health report flagged "payment gateway amount drift":
+     * the INITIATING row printed three bare numbers — stored remaining,
+     * invoice figure, gateway capture — with NO currency units, so wherever
+     * those currencies differ the log read like one amount randomly
+     * changing. Every figure now names its own currency.
+     */
+    public function test_gateway_log_labels_each_figure_with_its_own_currency(): void
+    {
+        $currency = new CurrencyService(new CurrencyRepository($this->db));
+        $invoice = $this->invoices->find($this->invoiceId);
+        $baseCode = $currency->codeFor(null);
+        $invoiceCode = $currency->codeFor($invoice['currency_id'] !== null ? (int) $invoice['currency_id'] : null);
+        $expectedCapture = $currency->crossConvert(25.5, $invoiceCode, 'NGN');
+
+        $this->http->respondWith(200, json_encode([
+            'status' => true,
+            'data' => ['authorization_url' => 'https://checkout.paystack.com/xyz', 'reference' => 'r'],
+        ]));
+
+        $this->controller->initiate($this->request(), ['id' => (string) $this->invoiceId, 'gateway' => 'paystack']);
+
+        $line = $this->lastGatewayLogLineFor($this->invoiceId, 'INITIATING');
+        $this->assertStringContainsString("Stored remaining: 25.5 {$baseCode}", $line);
+        $this->assertStringContainsString("Client sees: 25.5 {$invoiceCode}", $line);
+        $this->assertStringContainsString("Charged at gateway: {$expectedCapture} NGN", $line);
+    }
+
+    /**
+     * The manual crypto gateway quotes in USD — exactly like the
+     * instructions page locks — regardless of the gateway row's
+     * gateway_currency (unset here, defaulting to NGN). The INITIATING row
+     * used to compute its Capture figure against that NGN default and print
+     * a naira number for a payment the client is quoted in dollars.
+     */
+    public function test_manual_crypto_log_reports_the_usd_figure_the_client_is_quoted(): void
+    {
+        $this->db->update(
+            'UPDATE payment_gateways SET config = ?, is_enabled = 1 WHERE slug = ?',
+            [json_encode(['wallet_address' => 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgZcPiQ', 'enable_for_clients' => 1]), 'crypto_manual']
+        );
+        $this->modules->register(GatewayModule::class, 'crypto_manual', new CryptoManualGateway());
+
+        $currency = new CurrencyService(new CurrencyRepository($this->db));
+        $invoice = $this->invoices->find($this->invoiceId);
+        $invoiceCode = $currency->codeFor($invoice['currency_id'] !== null ? (int) $invoice['currency_id'] : null);
+        $shown = round((float) $invoice['total'] * ((float) $invoice['currency_rate'] > 0 ? (float) $invoice['currency_rate'] : 1.0), 2);
+        $expectedUsd = $currency->crossConvert($shown, $invoiceCode, 'USD');
+
+        $response = $this->controller->initiate($this->request(), ['id' => (string) $this->invoiceId, 'gateway' => 'crypto_manual']);
+
+        $this->assertSame(302, $response->status());
+        $this->assertSame("/client/invoices/{$this->invoiceId}/crypto", $response->headers()['Location'] ?? null);
+
+        // crypto_manual writes a second INITIATING row ("sent to the payment-
+        // instructions page") after the figure row — select the figure row.
+        $line = $this->lastGatewayLogLineFor($this->invoiceId, 'Charged at gateway:');
+        $this->assertStringContainsString("Charged at gateway: {$expectedUsd} USD", $line);
+    }
+
+    /**
+     * Log hygiene: an anonymous initiate attempt has no client behind it —
+     * the row used to print "Client: #0", inventing a client that does not
+     * exist. It renders as a dash instead.
+     */
+    public function test_gateway_log_does_not_invent_client_zero_for_anonymous_rows(): void
+    {
+        $this->guard->logout();
+
+        $response = $this->controller->initiate($this->request(), ['id' => (string) $this->invoiceId, 'gateway' => 'paystack']);
+
+        $this->assertSame(302, $response->status());
+
+        $line = $this->lastGatewayLogLineFor($this->invoiceId);
+        $this->assertStringContainsString('Client not authenticated', $line);
+        $this->assertStringContainsString('Client: — |', $line);
+        $this->assertStringNotContainsString('Client: #0', $line);
+    }
+
+    /**
+     * Log hygiene: payment_gateways.log grew without bound, while the admin
+     * gateway page reads only its tail. Once the file passes 512 KB, the
+     * next write trims it back to roughly the newest 384 KB — nothing the
+     * admin page ever showed is lost.
+     */
+    public function test_gateway_log_file_is_trimmed_once_it_grows_past_512_kb(): void
+    {
+        $logFile = dirname(__DIR__, 2) . '/storage/logs/payment_gateways.log';
+        @mkdir(dirname($logFile), 0777, true);
+        file_put_contents($logFile, str_repeat('x', 600 * 1024) . "\nROTATION-MARKER-KEEP\n");
+
+        $this->guard->logout();
+        $this->controller->initiate($this->request(), ['id' => (string) $this->invoiceId, 'gateway' => 'paystack']);
+
+        clearstatcache();
+        $contents = (string) file_get_contents($logFile);
+
+        $this->assertLessThan(512 * 1024, (int) filesize($logFile), 'the gateway log must be trimmed back under the 512 KB cap');
+        $this->assertStringContainsString('ROTATION-MARKER-KEEP', $contents, 'entries inside the newest ~384 KB must survive rotation');
+        $this->assertStringContainsString('Gateway: paystack', $contents, 'the row that triggered the rotation must still be written');
+    }
+
+    private function lastGatewayLogLineFor(int $invoiceId, string $mustContain = ''): string
+    {
+        $logFile = dirname(__DIR__, 2) . '/storage/logs/payment_gateways.log';
+        $lines = file_exists($logFile) ? file($logFile, FILE_IGNORE_NEW_LINES) : [];
+        $matches = array_values(array_filter(
+            $lines ?: [],
+            static fn (string $line): bool => str_contains($line, "Invoice: #{$invoiceId} |")
+                && ($mustContain === '' || str_contains($line, $mustContain))
+        ));
+
+        $this->assertNotEmpty($matches, 'expected a gateway log row for this invoice');
+
+        return (string) end($matches);
     }
 
     private function request(): Request
