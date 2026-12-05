@@ -45,7 +45,7 @@ use DateTimeImmutable;
 
 /**
  * The manual crypto payment pipeline end to end, against the real schema:
- * a naira invoice quotes as USD on the instructions page (the Plisio-like
+ * a naira invoice quotes as USD on the instructions page (the BlockPayne-like
  * "crypto is counted in dollars" rule), the audience toggles gate the page
  * the same way the pay button is gated, and an admin approval runs the
  * ordinary payment pipeline — invoice paid, deposit invoices become wallet

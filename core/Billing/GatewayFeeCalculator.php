@@ -32,7 +32,7 @@ final class GatewayFeeCalculator
      *   total_cap        — ceiling on the whole fee
      *
      * Sources: paystack.com/pricing, flutterwave.com/ng/pricing,
-     * merchant.payhub.com.ng/pricing.php, plisio.net/pricing.
+     * merchant.payhub.com.ng/pricing.php, blockpayne.payhub.com.ng/api-docs.
      *
      * PayHub's local pricing is self-contradictory as published — it states
      * "1.6% + N150.00" alongside "Fee capped at N100.00", and a N150 flat fee
@@ -91,17 +91,21 @@ final class GatewayFeeCalculator
                 'total_cap' => null,
             ],
         ],
-        'plisio' => [
-            // Crypto settlement — one rate regardless of payer location.
+        'blockpayne' => [
+            // Crypto settlement — one rate regardless of payer location. The
+            // direct (non-custodial) rail costs 1.00% of the USD figure from
+            // the prefund balance; the processed (nowpayments) rail would be
+            // 0.50%, but it is pilot-gated off, so the default direct rate
+            // is the one published for clients.
             self::TIER_LOCAL => [
-                'percent' => 0.5,
+                'percent' => 1.0,
                 'percent_cap' => null,
                 'fixed' => 0.0,
                 'fixed_waived_below' => null,
                 'total_cap' => null,
             ],
             self::TIER_INTERNATIONAL => [
-                'percent' => 0.5,
+                'percent' => 1.0,
                 'percent_cap' => null,
                 'fixed' => 0.0,
                 'fixed_waived_below' => null,

@@ -229,7 +229,7 @@ final class ClientCryptoManualController
     /**
      * The USD quote: the invoice's remaining balance (what the client
      * actually still owes, in the invoice's own currency) crossed to USD.
-     * USD is the quote currency for crypto exactly as it is for Plisio —
+     * USD is the quote currency for crypto exactly as it is for BlockPayne —
      * the invoice itself may be naira or euros; what the client sends on
      * TRON is dollars.
      *

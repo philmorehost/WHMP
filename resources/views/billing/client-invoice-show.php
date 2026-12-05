@@ -241,11 +241,19 @@ $companyDept ??= 'Payments Dept.';
                                 // The app.js bridge script assigns window.PayhubPop = PayhubPop after
                                 // inline.js loads, fixing the 'const' scoping issue that caused
                                 // the previous "took too long to load" timeouts.
-                                $useInline = $gateway['slug'] === 'payhub' && $hasKeys && !empty($config['public_key']);
+                                //
+                                // BlockPayne uses the same on-page-popup pattern: its inline.js opens
+                                // a modal keyed by the SERVER-created invoice id (no publishable key
+                                // exists to configure), the crypto coin choice happens inside the
+                                // modal, and onSuccess hands the browser to the server-side
+                                // /pay/blockpayne/callback which polls the authenticated invoice
+                                // endpoint before anything is recorded.
+                                $useInline = ($gateway['slug'] === 'payhub' && $hasKeys && !empty($config['public_key']))
+                                    || ($gateway['slug'] === 'blockpayne' && $hasKeys);
                                 ?>
                                 <?php if ($useInline): ?>
                                     <button class="cv-btn" type="button"
-                                            data-payhub-pay
+                                            data-<?= $gateway['slug'] === 'payhub' ? 'payhub' : 'blockpayne' ?>-pay
                                             data-invoice-id="<?= (int) $invoice['id'] ?>"
                                             data-gateway-slug="<?= e($gateway['slug']) ?>"
                                             data-gateway-name="<?= e($gateway['name']) ?>"
