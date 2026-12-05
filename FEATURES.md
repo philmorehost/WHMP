@@ -25,6 +25,7 @@ Generated from the live codebase.
 - **Automatic card charging** 🆕 ⏱ — saved payment methods are charged automatically on the due date so renewals don't lapse; failures fall through to dunning.
 - **Dunning & reminders** ⏱ — overdue-invoice chasing and pre-renewal reminder emails.
 - **Payment gateways** — Paystack, Flutterwave, PayPal, Payhub, BlockPayne (crypto), and manual; redirect and tokenized flows with verified webhooks.
+- **Instant admin/client lists** 🆕 — invoice status tabs (incl. Paid Today) swap with zero reloads (fragments prefetched on load), free search across any word or number re-renders rows live, and site-wide hover prefetch/prerender (Speculation Rules) makes whole-page navigation feel instant.
 - **Multi-currency** — per-client currencies, live conversion, client-facing currency switcher.
 - **Tax & VAT** — per-country/state tax rules with EU VIES VAT-number validation.
 - **Wallet / account credit** — client credit ledger applied to invoices or issued as refunds.

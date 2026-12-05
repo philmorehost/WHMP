@@ -14,6 +14,7 @@ $resellerAdmin = $adminPath === '/admin/resellers' || str_starts_with($adminPath
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <?= $view->partial('partials.speculation-rules') ?>
     <?php // page_title() swaps the hardcoded product name for the admin's brand. ?>
     <title><?= e(page_title($title ?? null, $theme['brandName'] ?? null)) ?></title>
     <?php if (!empty($theme['faviconUrl'])): ?>

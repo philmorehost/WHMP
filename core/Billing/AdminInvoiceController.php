@@ -85,6 +85,7 @@ final class AdminInvoiceController
         return $this->render('billing.invoices-index', [
             'results' => $this->invoices->paginate($status !== '' ? $status : null, $page, 20, $filters, $sort),
             'statusFilter' => $status,
+            'counts' => $this->invoices->adminStatusCounts(),
             'filters' => $filters,
             'sort' => $sort,
             'filterColumns' => [
@@ -109,6 +110,65 @@ final class AdminInvoiceController
             'reminderSkipped' => max(0, (int) $request->query('reminder_skipped', 0)),
             'deadServiceCount' => $this->invoices->countUnpaidForDeadServices(),
             'deadCancelledCount' => $request->query('dead_cancelled') !== null ? max(0, (int) $request->query('dead_cancelled')) : null,
+        ]);
+    }
+
+    /**
+     * Live data endpoint for the admin invoices list — powers the 0-second
+     * tab switching and the free search without any page reload. The admin
+     * page prefetches every status tab's fragment on load, so a tab click
+     * swaps from memory instantly; typing in the search box debounced-fetches
+     * here and re-renders the rows in place.
+     *
+     * `q` matches ANY word or number — invoice number (3545, INV-3545, #3545),
+     * client name or email, amount, status, due/paid date — the same rule the
+     * repository's free search enforces. The fragment HTML is rendered by the
+     * SAME partial the page itself uses, so swapped rows look identical to
+     * server-rendered ones (checkboxes, badges, links) and every delegated
+     * listener in app.js keeps working.
+     */
+    public function data(Request $request): Response
+    {
+        if ($denied = $this->requirePermission()) {
+            return $denied;
+        }
+
+        $status = trim((string) $request->query('status', ''));
+        $q = trim((string) $request->query('q', ''));
+        if (mb_strlen($q) > 100) {
+            $q = mb_substr($q, 0, 100);
+        }
+        $page = max(1, (int) $request->query('page', 1));
+
+        $results = $this->invoices->paginate(
+            $status !== '' ? $status : null,
+            $page,
+            20,
+            [],
+            null,
+            $q
+        );
+
+        // Same two partials the full page renders — rows and pagination — so
+        // a swapped-in page is byte-for-byte the markup a reload would show.
+        $html = $this->view->render('billing.invoice-table-rows', ['results' => $results]);
+        $pagination = $this->view->render('partials.table-pagination', [
+            'results' => $results,
+            'action' => '/admin/invoices',
+            'filters' => [],
+            'preserve' => ['status' => $status],
+            'sort' => null,
+            'label' => 'invoices',
+        ]);
+
+        return Response::json([
+            'success' => true,
+            'html' => $html,
+            'pagination' => $pagination,
+            'counts' => $this->invoices->adminStatusCounts(),
+            'total' => $results['total'],
+            'page' => $results['page'],
+            'perPage' => $results['perPage'],
         ]);
     }
 

@@ -42,16 +42,13 @@ final class ClientInvoiceController
         $statusFilter = in_array($status, ['unpaid', 'paid', 'cancelled', 'refunded'], true) ? $status : null;
 
         $pagination = $this->paginateForClient((int) $client['id'], $statusFilter, $page, $perPage);
-
-        foreach ($pagination['data'] as &$invoice) {
-            $invoice['currency'] = $this->currency->resolveLocked($invoice['currency_id'] !== null ? (int) $invoice['currency_id'] : null);
-        }
-        unset($invoice);
+        $this->attachCurrencies($pagination['data']);
 
         return $this->page('billing.client-invoices-index', [
             'pagination' => $pagination,
             'invoices' => $pagination['data'],
             'statusFilter' => $statusFilter ?? '',
+            'counts' => $this->clientStatusCounts((int) $client['id']),
             'currencyService' => $this->currency,
             // Used for invoices that never locked a currency, so they render
             // in this client's own currency rather than the system default.
@@ -64,7 +61,87 @@ final class ClientInvoiceController
         ]);
     }
 
-    private function paginateForClient(int $clientId, ?string $status, int $page, int $perPage): array
+    /**
+     * Live data endpoint for the client's invoice list — powers 0-second tab
+     * switching (every status tab's fragment is prefetched by app.js on page
+     * load and swapped from memory on click) and the free search box, with no
+     * page reload. Strictly scoped to the session client: the queries here
+     * can never return another customer's invoice. The fragment is rendered
+     * by the same partial the page itself uses, so swapped markup is
+     * identical to a server-rendered page.
+     */
+    public function data(Request $request): Response
+    {
+        $client = $this->guard->currentClient();
+
+        if ($client === null) {
+            return (new Response((string) json_encode(['success' => false, 'message' => 'Please sign in to view your invoices.']), 401))
+                ->withHeader('Content-Type', 'application/json');
+        }
+
+        $status = trim((string) $request->query('status', ''));
+        $statusFilter = in_array($status, ['unpaid', 'paid', 'cancelled', 'refunded'], true) ? $status : null;
+        $q = trim((string) $request->query('q', ''));
+        if (mb_strlen($q) > 100) {
+            $q = mb_substr($q, 0, 100);
+        }
+        $page = max(1, (int) $request->query('page', 1));
+
+        $pagination = $this->paginateForClient((int) $client['id'], $statusFilter, $page, 12, $q);
+        $this->attachCurrencies($pagination['data']);
+
+        $html = $this->view->render('billing.client-invoice-listing', [
+            'pagination' => $pagination,
+            'invoices' => $pagination['data'],
+            'statusFilter' => $statusFilter ?? '',
+            'counts' => $this->clientStatusCounts((int) $client['id']),
+            'currencyService' => $this->currency,
+            'clientCurrency' => $this->currency->resolveForClient($client),
+        ]);
+
+        return Response::json([
+            'success' => true,
+            'html' => $html,
+            'counts' => $this->clientStatusCounts((int) $client['id']),
+            'total' => $pagination['total'],
+            'page' => $pagination['page'],
+            'perPage' => $pagination['perPage'],
+        ]);
+    }
+
+    /** Currency rows resolved in place — shared by the page render and the live endpoint. */
+    private function attachCurrencies(array &$invoices): void
+    {
+        foreach ($invoices as &$invoice) {
+            $invoice['currency'] = $this->currency->resolveLocked($invoice['currency_id'] !== null ? (int) $invoice['currency_id'] : null);
+        }
+        unset($invoice);
+    }
+
+    /**
+     * Tab counts for the signed-in client's own invoices: All / Unpaid / Paid
+     * / Cancelled / Refunded — one grouped query, scoped to client_id.
+     *
+     * @return array{all: int, unpaid: int, paid: int, cancelled: int, refunded: int}
+     */
+    private function clientStatusCounts(int $clientId): array
+    {
+        $db = \CodeVault\Support\App::container()->make(\CodeVault\Database::class);
+        $rows = $db->select('SELECT status, COUNT(*) AS c FROM invoices WHERE client_id = ? GROUP BY status', [$clientId]);
+
+        $counts = ['all' => 0, 'unpaid' => 0, 'paid' => 0, 'cancelled' => 0, 'refunded' => 0];
+        foreach ($rows as $row) {
+            $key = (string) $row['status'];
+            if (array_key_exists($key, $counts)) {
+                $counts[$key] = (int) $row['c'];
+            }
+            $counts['all'] += (int) $row['c'];
+        }
+
+        return $counts;
+    }
+
+    private function paginateForClient(int $clientId, ?string $status, int $page, int $perPage, string $q = ''): array
     {
         $page = max(1, $page);
         $perPage = max(1, min(100, $perPage));
@@ -76,6 +153,29 @@ final class ClientInvoiceController
         if ($status !== null) {
             $where .= ' AND status = ?';
             $bindings[] = $status;
+        }
+
+        // Free search over the client's OWN invoices — any word or number
+        // ("3545", "INV-3545", "#3545", an amount, a status word) matches
+        // across the invoice id, the total and the status. Same rule as the
+        // admin live search, minus the other clients' columns.
+        if ($q !== '') {
+            $q = trim($q);
+            $like = '%' . $q . '%';
+            $numericId = null;
+            if (preg_match('/^(?:inv[\s.-]*|#)(\d+)$/i', $q, $m) === 1) {
+                $numericId = $m[1];
+            } elseif (ctype_digit($q)) {
+                $numericId = $q;
+            }
+
+            $where .= ' AND (CAST(id AS CHAR) LIKE ? OR CAST(total AS CHAR) LIKE ? OR status LIKE ?' . ($numericId !== null ? ' OR id = ?' : '') . ')';
+            for ($i = 0; $i < 3; $i++) {
+                $bindings[] = $like;
+            }
+            if ($numericId !== null) {
+                $bindings[] = (int) $numericId;
+            }
         }
 
         $db = \CodeVault\Support\App::container()->make(\CodeVault\Database::class);

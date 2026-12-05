@@ -3597,4 +3597,341 @@
             });
         });
     }
+
+    // ── Instant invoice lists (0-second tabs, live search, no reloads) ────────
+    //
+    // Two pages use the same machinery:
+    //   • Admin  /admin/invoices        — /admin/invoices/data (tbody + pagination)
+    //   • Client /client/invoices       — /client/invoices/data  (#invoices-listing)
+    //
+    // On load every status tab's fragment is fetched once, in parallel, and
+    // cached; a tab click then swaps the region from memory — literally zero
+    // seconds, no network, no reload. Typing in the search box debounces to
+    // one fetch per pause and re-renders in place; pagination and back/forward
+    // go through the same endpoint. The endpoints render the SAME partials the
+    // pages themselves use, so swapped markup is identical to a full reload,
+    // and every listener below is delegated so it keeps working after swaps.
+    (function () {
+        var seq = 0;
+        var cache = {};
+        var searchTimer = null;
+
+        function cacheKey(list, status, q, page) {
+            return list + '|' + status + '|' + q + '|' + page;
+        }
+
+        function fetchData(url, done, fail) {
+            fetch(url, {
+                headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
+                credentials: 'same-origin',
+            })
+                .then(function (r) {
+                    if (!r.ok) { throw new Error('HTTP ' + r.status); }
+                    return r.json();
+                })
+                .then(function (data) {
+                    if (!data || data.success !== true) { throw new Error((data && data.message) || 'Request failed'); }
+                    done(data);
+                })
+                .catch(function () { if (fail) { fail(); } });
+        }
+
+        function readState() {
+            var params = new URLSearchParams(window.location.search);
+            var status = params.get('status') || '';
+            var page = Math.max(1, parseInt(params.get('page', '1'), 10) || 1);
+            var search = document.getElementById('invoice-live-search');
+            return { status: status, page: page, q: search ? search.value.trim() : '' };
+        }
+
+        function writeUrl(state) {
+            var params = new URLSearchParams();
+            if (state.status) { params.set('status', state.status); }
+            if (state.q) { params.set('q', state.q); }
+            if (state.page > 1) { params.set('page', String(state.page)); }
+            var qs = params.toString();
+            return window.location.pathname + (qs ? '?' + qs : '');
+        }
+
+        function currentUrl(state, basePath) {
+            var params = new URLSearchParams();
+            if (state.status) { params.set('status', state.status); }
+            if (state.q) { params.set('q', state.q); }
+            if (state.page > 1) { params.set('page', String(state.page)); }
+            var qs = params.toString();
+            return basePath + (qs ? '?' + qs : '');
+        }
+
+        function tabs(list) {
+            return Array.prototype.slice.call(document.querySelectorAll('[data-invoice-tab]'));
+        }
+
+        function setActiveTab(status) {
+            tabs().forEach(function (tab) {
+                var active = (tab.getAttribute('data-tab-status') || '') === status;
+                if (active) { tab.classList.add('active'); } else { tab.classList.remove('active'); }
+            });
+        }
+
+        function refreshCounts(counts) {
+            if (!counts) { return; }
+            Object.keys(counts).forEach(function (key) {
+                var el = document.querySelector('[data-tab-count="' + key + '"]');
+                if (el) { el.textContent = String(counts[key]); }
+            });
+        }
+
+        // ── Admin invoices ──────────────────────────────────────────────────
+        var adminTable = document.getElementById('invoices-table');
+        var adminPagination = document.getElementById('invoices-pagination');
+        var adminSearch = document.getElementById('invoice-live-search');
+        var adminBase = '/admin/invoices';
+
+        function adminSwap(data) {
+            var tbody = adminTable.querySelector('tbody');
+            if (!tbody) { return; }
+            if (String(data.html || '').trim() === '') {
+                tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:28px; color:var(--cv-text-secondary);">No invoices match your search.</td></tr>';
+            } else {
+                tbody.innerHTML = data.html;
+            }
+            if (adminPagination) { adminPagination.innerHTML = data.pagination || ''; }
+            refreshCounts(data.counts);
+
+            // A swapped-in selection starts clean: nothing checked, bulk
+            // buttons hidden (their delegated listeners take over from here).
+            var selectAll = adminTable.querySelector('[data-select-all-trigger]');
+            if (selectAll) { selectAll.checked = false; }
+            document.querySelectorAll('[data-bulk-delete-for]').forEach(function (btn) { btn.style.display = 'none'; });
+        }
+
+        function adminLoad(state, push) {
+            var mySeq = ++seq;
+            var key = cacheKey('admin', state.status, state.q, state.page);
+            var url = currentUrl(state, adminBase + '/data');
+            var finish = function (data) {
+                if (mySeq !== seq) { return; } // a newer request won
+                cache[key] = data;
+                adminSwap(data);
+                setActiveTab(state.status);
+                if (push) { window.history.pushState(state, '', writeUrl(state)); }
+            };
+            if (cache[key]) { finish(cache[key]); return; }
+            fetchData(url, finish, function () { /* keep current rows on failure */ });
+        }
+
+        if (adminTable && adminSearch && document.getElementById('invoice-status-tabs')) {
+            // Prefetch every tab now so first clicks are instant.
+            tabs().forEach(function (tab) {
+                var status = tab.getAttribute('data-tab-status') || '';
+                var key = cacheKey('admin', status, '', 1);
+                if (!cache[key]) {
+                    fetchData(adminBase + '/data' + (status ? '?status=' + encodeURIComponent(status) : ''), function (data) {
+                        cache[key] = data;
+                        if ((readState().status || '') === status) { adminSwap(data); }
+                    }, function () { /* tab falls back to a fetch on click */ });
+                }
+            });
+
+            document.addEventListener('click', function (event) {
+                var tab = event.target.closest('[data-invoice-tab]');
+                if (tab) {
+                    event.preventDefault();
+                    adminLoad({ status: tab.getAttribute('data-tab-status') || '', q: '', page: 1 }, true);
+                    return;
+                }
+                var pageLink = event.target.closest('#invoices-pagination a[href]');
+                if (pageLink && !pageLink.classList.contains('is-disabled')) {
+                    event.preventDefault();
+                    var page = 1;
+                    try {
+                        var parsed = new URL(pageLink.getAttribute('href'), window.location.origin);
+                        page = Math.max(1, parseInt(parsed.searchParams.get('page', '1'), 10) || 1);
+                    } catch (e) { /* keep page 1 */ }
+                    adminLoad({ status: readState().status, q: document.getElementById('invoice-live-search').value.trim(), page: page }, true);
+                }
+            });
+
+            adminSearch.addEventListener('input', function () {
+                window.clearTimeout(searchTimer);
+                searchTimer = window.setTimeout(function () {
+                    adminLoad({ status: '', q: adminSearch.value.trim(), page: 1 }, true);
+                }, 140);
+            });
+
+            window.addEventListener('popstate', function () { adminLoad(readState(), false); });
+        }
+
+        // ── Client invoices ─────────────────────────────────────────────────
+        var clientListing = document.getElementById('invoices-listing');
+        var clientSearch = adminSearch; // same single input id; only one page mounts it at a time
+        var clientBase = '/client/invoices';
+        var CLIENT_TAB_STATUSES = ['', 'unpaid', 'paid', 'cancelled', 'refunded'];
+
+        function clientInjectedCancelForms(ids) {
+            // Cancel buttons reference hidden per-invoice forms via the form
+            // attribute; those forms sit OUTSIDE the mass-pay form (HTML
+            // forbids nesting), so a swapped-in listing needs them re-created.
+            var token = document.querySelector('input[name="_token"]');
+            ids.forEach(function (id) {
+                if (document.getElementById('cancel-form-' + id)) { return; }
+                var form = document.createElement('form');
+                form.id = 'cancel-form-' + id;
+                form.method = 'post';
+                form.action = '/client/invoices/' + id + '/cancel';
+                form.setAttribute('data-confirm', 'Cancel Invoice #INV-' + id + '? This cannot be undone.');
+                form.style.display = 'none';
+                if (token) {
+                    var hidden = document.createElement('input');
+                    hidden.type = 'hidden';
+                    hidden.name = '_token';
+                    hidden.value = token.value;
+                    form.appendChild(hidden);
+                }
+                document.body.appendChild(form);
+            });
+        }
+
+        function clientUnpaidIds(root) {
+            var ids = [];
+            root.querySelectorAll('.inv-chk').forEach(function (box) {
+                var v = parseInt(box.value, 10);
+                if (!isNaN(v)) { ids.push(v); }
+            });
+            return ids;
+        }
+
+        function clientResetPayBar() {
+            var countEl = document.getElementById('selected-count');
+            var btn = document.getElementById('pay-btn');
+            var selectAll = document.getElementById('select-all-invoices');
+            if (countEl) { countEl.textContent = '0 unpaid invoices selected'; }
+            if (btn) { btn.disabled = true; }
+            if (selectAll) { selectAll.checked = false; }
+        }
+
+        function clientApplyViewMode() {
+            var mode = 'grid';
+            try { mode = window.localStorage.getItem('invoices_view_mode') === 'list' ? 'list' : 'grid'; } catch (e) { /* default */ }
+            var grid = document.getElementById('invoices-container-grid');
+            var list = document.getElementById('invoices-container-list');
+            var btnGrid = document.getElementById('btn-view-grid');
+            var btnList = document.getElementById('btn-view-list');
+            if (!grid || !list) { return; }
+            grid.style.display = mode === 'list' ? 'none' : 'block';
+            list.style.display = mode === 'list' ? 'block' : 'none';
+            if (btnGrid && btnList) {
+                var activeOn = mode === 'list' ? btnList : btnGrid;
+                var activeOff = mode === 'list' ? btnGrid : btnList;
+                activeOn.style.background = 'var(--cv-color-brand-500)';
+                activeOn.style.color = '#fff';
+                activeOff.style.background = 'transparent';
+                activeOff.style.color = 'var(--cv-text-secondary)';
+            }
+        }
+
+        function clientSwap(data) {
+            if (!clientListing) { return; }
+            clientListing.innerHTML = data.html || '';
+            refreshCounts(data.counts);
+            clientApplyViewMode();
+            clientResetPayBar();
+            clientInjectedCancelForms(clientUnpaidIds(clientListing));
+            var showingCount = document.getElementById('invoices-showing-count');
+            var showingTotal = document.getElementById('invoices-showing-total');
+            if (showingCount) { showingCount.textContent = String((data.html || '').match(/data-open-url="/g) ? document.querySelectorAll('#invoices-listing [data-open-url]').length : 0); }
+            if (showingTotal) { showingTotal.textContent = String(data.total || 0); }
+        }
+
+        function clientLoad(state, push) {
+            if (!clientListing) { return; }
+            var mySeq = ++seq;
+            var key = cacheKey('client', state.status, state.q, state.page);
+            var url = currentUrl(state, clientBase + '/data');
+            var finish = function (data) {
+                if (mySeq !== seq) { return; }
+                cache[key] = data;
+                clientSwap(data);
+                setActiveTab(state.status);
+                if (push) { window.history.pushState(state, '', writeUrl(state)); }
+            };
+            if (cache[key]) { finish(cache[key]); return; }
+            fetchData(url, finish, function () { /* keep current listing on failure */ });
+        }
+
+        if (clientListing && document.getElementById('invoice-status-tabs')) {
+            CLIENT_TAB_STATUSES.forEach(function (status) {
+                var key = cacheKey('client', status, '', 1);
+                if (!cache[key]) {
+                    fetchData(clientBase + '/data' + (status ? '?status=' + encodeURIComponent(status) : ''), function (data) {
+                        cache[key] = data;
+                        if ((readState().status || '') === status) { clientSwap(data); }
+                    }, function () { /* tab falls back to a fetch on click */ });
+                }
+            });
+
+            document.addEventListener('click', function (event) {
+                var tab = event.target.closest('[data-invoice-tab]');
+                if (tab) {
+                    event.preventDefault();
+                    clientLoad({ status: tab.getAttribute('data-tab-status') || '', q: '', page: 1 }, true);
+                    return;
+                }
+                var pageLink = event.target.closest('#invoices-listing .invoices-pagination a[href]');
+                if (pageLink && !pageLink.classList.contains('disabled')) {
+                    event.preventDefault();
+                    var page = 1;
+                    try {
+                        var parsed = new URL(pageLink.getAttribute('href'), window.location.origin);
+                        page = Math.max(1, parseInt(parsed.searchParams.get('page', '1'), 10) || 1);
+                    } catch (e) { /* keep page 1 */ }
+                    clientLoad({ status: readState().status, q: clientSearch ? clientSearch.value.trim() : '', page: page }, true);
+                }
+            });
+
+            if (clientSearch) {
+                clientSearch.addEventListener('input', function () {
+                    window.clearTimeout(searchTimer);
+                    searchTimer = window.setTimeout(function () {
+                        clientLoad({ status: '', q: clientSearch.value.trim(), page: 1 }, true);
+                    }, 140);
+                });
+            }
+
+            window.addEventListener('popstate', function () { clientLoad(readState(), false); });
+        }
+
+        // Grid/list toggle (delegated — the buttons are static, the containers
+        // they show/hide are swapped in and out).
+        document.addEventListener('click', function (event) {
+            var btnGrid = event.target.closest('#btn-view-grid');
+            var btnList = event.target.closest('#btn-view-list');
+            if (!btnGrid && !btnList) { return; }
+            var mode = btnGrid ? 'grid' : 'list';
+            try { window.localStorage.setItem('invoices_view_mode', mode); } catch (e) { /* mode is session-only */ }
+            clientApplyViewMode();
+        });
+
+        // Mass-pay selection bar: select-all + per-row checkboxes + counter,
+        // all delegated so a swapped-in listing behaves like the original.
+        document.addEventListener('change', function (event) {
+            var target = event.target;
+            if (target.id === 'select-all-invoices') {
+                var checked = target.checked;
+                document.querySelectorAll('.inv-chk').forEach(function (box) { box.checked = checked; });
+            } else if (!target.matches('.inv-chk')) {
+                return;
+            }
+
+            var boxes = document.querySelectorAll('.inv-chk');
+            var selected = 0;
+            boxes.forEach(function (box) { if (box.checked) { selected++; } });
+            var countEl = document.getElementById('selected-count');
+            var payBtn = document.getElementById('pay-btn');
+            if (countEl) { countEl.textContent = selected + ' ' + (selected !== 1 ? 'invoices' : 'invoice') + ' selected'; }
+            if (payBtn) { payBtn.disabled = selected === 0; }
+            var selectAll = document.getElementById('select-all-invoices');
+            if (selectAll && !selectAll.checked && selected === boxes.length && boxes.length > 0) { selectAll.checked = true; }
+        });
+    })();
 })();

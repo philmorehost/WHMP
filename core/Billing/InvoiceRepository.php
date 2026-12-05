@@ -117,9 +117,14 @@ final class InvoiceRepository
     /**
      * @param array<string, string> $filters sanitised `filters[]` bag (see Table\TableFilters)
      * @param array{column: string, dir: string}|null $sort
+     * @param string $q free search — ANY word or number the admin types (an
+     *   invoice number "3545"/"INV-3545"/"#3545", a client name, an email, an
+     *   amount, a status, a date) is matched across the invoice id, the
+     *   client's name and email, the total, the status, the due date and the
+     *   paid-at stamp. Backs the admin invoices live search.
      * @return array{data: array<int, array<string, mixed>>, total: int, page: int, perPage: int}
      */
-    public function paginate(?string $status = null, int $page = 1, int $perPage = 20, array $filters = [], ?array $sort = null): array
+    public function paginate(?string $status = null, int $page = 1, int $perPage = 20, array $filters = [], ?array $sort = null, string $q = ''): array
     {
         $page = max(1, $page);
         $perPage = max(1, min(100, $perPage));
@@ -131,7 +136,14 @@ final class InvoiceRepository
         $conditions = [\CodeVault\Clients\ClientRepository::PLATFORM_ONLY];
         $bindings = [];
 
-        if ($status !== null) {
+        if ($status === 'paid_today') {
+            // The "Paid Today" tab: settled invoices whose paid_at stamp falls
+            // inside today's local calendar day, whatever time they were
+            // confirmed at (a 00:01 payment counts, a 23:59 one does too).
+            $conditions[] = "(i.status = 'paid' AND i.paid_at >= ? AND i.paid_at < ?)";
+            $bindings[] = (new DateTimeImmutable('today'))->format('Y-m-d 00:00:00');
+            $bindings[] = (new DateTimeImmutable('tomorrow'))->format('Y-m-d 00:00:00');
+        } elseif ($status !== null) {
             $conditions[] = 'i.status = ?';
             $bindings[] = $status;
         }
@@ -147,6 +159,33 @@ final class InvoiceRepository
         if ($filterWhere !== '') {
             $conditions[] = $filterWhere;
             $bindings = array_merge($bindings, $filterBindings);
+        }
+
+        // Free search: one LIKE across every human-meaningful column, so the
+        // admin can type anything — a word ("Ada", "overdue", "unpaid") or a
+        // number ("3545", "19.99") — and get every matching invoice without
+        // knowing which column it lives in. "INV-3545"/"#3545" forms extract
+        // the number for an exact id hit on top of the substring match.
+        if ($q !== '') {
+            $q = trim($q);
+            $like = '%' . $q . '%';
+            $numericId = null;
+            if (preg_match('/^(?:inv[\s.-]*|#)(\d+)$/i', $q, $m) === 1) {
+                $numericId = $m[1];
+            } elseif (ctype_digit($q)) {
+                $numericId = $q;
+            }
+
+            $conditions[] = '(CAST(i.id AS CHAR) LIKE ? OR c.first_name LIKE ? OR c.last_name LIKE ? OR c.email LIKE ?'
+                . ' OR CAST(i.total AS CHAR) LIKE ? OR i.status LIKE ? OR CAST(i.due_date AS CHAR) LIKE ?'
+                . ' OR CAST(i.paid_at AS CHAR) LIKE ?'
+                . ($numericId !== null ? ' OR i.id = ?' : '') . ')';
+            for ($i = 0; $i < 8; $i++) {
+                $bindings[] = $like;
+            }
+            if ($numericId !== null) {
+                $bindings[] = (int) $numericId;
+            }
         }
 
         $where = $conditions === [] ? '' : 'WHERE ' . implode(' AND ', $conditions);
@@ -193,6 +232,38 @@ final class InvoiceRepository
         );
 
         return ['data' => $data, 'total' => $total, 'page' => $page, 'perPage' => $perPage];
+    }
+
+    /**
+     * Tab counts for the admin invoices list (platform invoices only, same
+     * isolation as paginate()): All / Paid Today / Unpaid / Paid — one query
+     * so the four figures always agree with each other. Paid Today counts
+     * rows whose paid_at stamp falls inside today's local calendar day.
+     *
+     * @return array{all: int, paid_today: int, unpaid: int, paid: int, cancelled: int}
+     */
+    public function adminStatusCounts(): array
+    {
+        $row = $this->db->selectOne(
+            "SELECT COUNT(*) AS all_count,"
+            . " COALESCE(SUM(i.status = 'unpaid'), 0) AS unpaid_count,"
+            . " COALESCE(SUM(i.status = 'paid'), 0) AS paid_count,"
+            . " COALESCE(SUM(i.status = 'cancelled'), 0) AS cancelled_count,"
+            . " COALESCE(SUM(i.status = 'paid' AND i.paid_at >= ? AND i.paid_at < ?), 0) AS paid_today_count"
+            . ' FROM invoices i JOIN clients c ON c.id = i.client_id WHERE ' . \CodeVault\Clients\ClientRepository::PLATFORM_ONLY,
+            [
+                (new DateTimeImmutable('today'))->format('Y-m-d 00:00:00'),
+                (new DateTimeImmutable('tomorrow'))->format('Y-m-d 00:00:00'),
+            ]
+        );
+
+        return [
+            'all' => (int) ($row['all_count'] ?? 0),
+            'paid_today' => (int) ($row['paid_today_count'] ?? 0),
+            'unpaid' => (int) ($row['unpaid_count'] ?? 0),
+            'paid' => (int) ($row['paid_count'] ?? 0),
+            'cancelled' => (int) ($row['cancelled_count'] ?? 0),
+        ];
     }
 
     /** @return array<int, array<string, mixed>> unpaid invoices past their due date */
