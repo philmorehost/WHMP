@@ -26,7 +26,7 @@ use CodeVault\Billing\ManualGateway;
 use CodeVault\Billing\PaystackGateway;
 use CodeVault\Billing\PayhubGateway;
 use CodeVault\Billing\PaypalGateway;
-use CodeVault\Billing\PlisioGateway;
+use CodeVault\Billing\BlockPayneGateway;
 use CodeVault\Billing\OrderRepository;
 use CodeVault\Billing\PaymentGatewayRepository;
 use CodeVault\Billing\PaymentService;
@@ -836,8 +836,8 @@ class Kernel
             return new PayhubGateway($c->make(HttpClient::class));
         });
 
-        $this->container->singleton(PlisioGateway::class, function (Container $c) {
-            return new PlisioGateway($c->make(HttpClient::class));
+        $this->container->singleton(BlockPayneGateway::class, function (Container $c) {
+            return new BlockPayneGateway($c->make(HttpClient::class));
         });
 
         $this->container->singleton(PaypalGateway::class, function (Container $c) {
@@ -850,7 +850,7 @@ class Kernel
             $manager->register(GatewayModule::class, 'paystack', $c->make(PaystackGateway::class));
             $manager->register(GatewayModule::class, 'flutterwave', $c->make(FlutterwaveGateway::class));
             $manager->register(GatewayModule::class, 'payhub', $c->make(PayhubGateway::class));
-            $manager->register(GatewayModule::class, 'plisio', $c->make(PlisioGateway::class));
+            $manager->register(GatewayModule::class, 'blockpayne', $c->make(BlockPayneGateway::class));
             $manager->register(GatewayModule::class, 'crypto_manual', $c->make(CryptoManualGateway::class));
             $manager->register(GatewayModule::class, 'paypal', $c->make(PaypalGateway::class));
             $manager->register(ProvisioningModule::class, 'local', $c->make(LocalProvisioningModule::class));

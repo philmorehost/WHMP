@@ -358,6 +358,95 @@
     });
 
 
+    // BlockPayne inline checkout (blockpayne.payhub.com.ng/inline.js): the
+    // /init endpoint above creates the invoice SERVER-side with the secret
+    // API key and returns its invoice_id (INV-…). The SDK popup is opened
+    // against that id — no key material ever reaches the browser, the coin
+    // switch happens inside the modal, and its own "success" event is never
+    // treated as proof: the browser is navigated to the server-side callback
+    // which polls the authenticated invoice endpoint before anything is
+    // recorded. The script is injected on demand (and only once) so pages
+    // without a BlockPayne button never fetch it.
+    var blockpayneSdkRequested = false;
+
+    function loadBlockPayneSdk(onReady, onFail) {
+        if (typeof window.BlockPayne !== 'undefined') { onReady(); return; }
+        if (blockpayneSdkRequested) {
+            onFail('The BlockPayne checkout is still loading — please try again in a moment.');
+            return;
+        }
+        blockpayneSdkRequested = true;
+        var sdk = document.createElement('script');
+        sdk.src = 'https://blockpayne.payhub.com.ng/inline.js';
+        sdk.async = true;
+        sdk.onload = function () { onReady(); };
+        sdk.onerror = function () {
+            blockpayneSdkRequested = false;
+            onFail('Could not load the BlockPayne checkout. Please check your connection and try again.');
+        };
+        document.head.appendChild(sdk);
+    }
+
+    document.addEventListener('click', function (event) {
+        var button = event.target.closest('[data-blockpayne-pay]');
+        if (!button || button.disabled) { return; }
+        event.preventDefault();
+
+        var invoiceId = button.getAttribute('data-invoice-id');
+        var slug      = button.getAttribute('data-gateway-slug');
+        var label     = 'Pay with ' + (button.getAttribute('data-gateway-name') || 'crypto');
+        var idle      = function (text) { button.disabled = false; button.textContent = text || label; };
+
+        button.disabled = true;
+        button.textContent = 'Starting\u2026';
+
+        var body = new FormData();
+        body.append('_token', button.getAttribute('data-token') || '');
+
+        fetch('/client/invoices/' + encodeURIComponent(invoiceId) + '/pay/' + encodeURIComponent(slug) + '/init', {
+            method: 'POST',
+            headers: { 'X-Requested-With': 'XMLHttpRequest' },
+            body: body,
+        })
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+            if (!data || !data.success) {
+                idle();
+                window.alert((data && data.message) || 'Could not start the payment. Please try again.');
+                return;
+            }
+
+            loadBlockPayneSdk(function () {
+                try {
+                    window.BlockPayne.setup({
+                        invoice_id: data.invoiceId,
+                        mode: 'modal',
+                        onSuccess: function () {
+                            // Navigation is the proof handoff — the callback
+                            // endpoint re-verifies everything server-side.
+                            window.location.href = data.callbackUrl;
+                        },
+                        onClose: function () { idle(); },
+                        onError: function (err) {
+                            idle();
+                            window.alert((err && err.message) || 'The BlockPayne checkout reported an error. Please try again.');
+                        },
+                    }).open();
+                } catch (e) {
+                    idle();
+                    window.alert('Could not open the BlockPayne checkout. Please try again.');
+                }
+            }, function (msg) {
+                idle();
+                window.alert(msg);
+            });
+        })
+        .catch(function (err) {
+            idle();
+            window.alert((err && err.message) || 'Could not start the payment. Please try again.');
+        });
+    });
+
     // Server admin add/edit form (provisioning/server-form.php): the
     // module-slug select shows/hides the API-username field and relabels
     // the token field per module. This used to be an inline <script> block

@@ -8,9 +8,9 @@ use CodeVault\Modules\GatewayModule;
 
 /**
  * Manual cryptocurrency payments — USDT (TRC-20) — the human-reviewed
- * alternative to the Plisio gateway. There is no API: the admin pastes a
+ * alternative to the automated BlockPayne crypto gateway. There is no API: the admin pastes a
  * TRON wallet address, the client is shown the invoice balance as a USD
- * figure (USD is the quote currency exactly as it is for Plisio — crypto
+ * figure (USD is the quote currency exactly as it is for BlockPayne — crypto
  * is counted in dollars regardless of the invoice's own currency), the
  * client sends the USDT and uploads proof, and an admin approves before
  * anything is recorded as paid.

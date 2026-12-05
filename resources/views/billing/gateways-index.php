@@ -322,22 +322,45 @@ $webhookUrl = static fn (string $slug): string => $baseUrl . '/pay/' . $slug . '
                 <button type="button" class="cv-btn cv-btn--secondary" style="padding:2px var(--cv-space-2);font-size:var(--cv-text-xs);" data-copy-target="#webhook-payhub">Copy</button>
                 — add this in your Payhub dashboard.
             </p>
-        <?php elseif ($gateway['slug'] === 'plisio'): ?>
-            <form method="post" action="/admin/gateways/plisio/config" style="margin-top:var(--cv-space-3);"><?= csrf_field() ?>
+        <?php elseif ($gateway['slug'] === 'blockpayne'): ?>
+            <form method="post" action="/admin/gateways/blockpayne/config" style="margin-top:var(--cv-space-3);"><?= csrf_field() ?>
                 <div class="admin-gw-field">
-                    <label style="">API Secret Key</label>
-                    <input style="width:100%; padding:8px 12px; border:1px solid var(--cv-border-default); border-radius:6px; background:var(--cv-bg-surface); color:var(--cv-text-primary); font-size:.9rem;" type="password" name="api_key" placeholder="<?= !empty($config['api_key']) ? '••••••••  (leave blank to keep)' : 'plisio_api_key' ?>">
+                    <label style="">API Key (bp_live_…)</label>
+                    <input style="width:100%; padding:8px 12px; border:1px solid var(--cv-border-default); border-radius:6px; background:var(--cv-bg-surface); color:var(--cv-text-primary); font-size:.9rem;" type="password" name="api_key" placeholder="<?= !empty($config['api_key']) ? '••••••••  (leave blank to keep)' : 'bp_live_…' ?>">
                 </div>
                 <div class="admin-gw-field">
-                    <label style="">Gateway Currency (e.g. NGN, USD, EUR)</label>
+                    <label style="">Webhook Secret</label>
+                    <input style="width:100%; padding:8px 12px; border:1px solid var(--cv-border-default); border-radius:6px; background:var(--cv-bg-surface); color:var(--cv-text-primary); font-size:.9rem;" type="password" name="webhook_secret" placeholder="<?= !empty($config['webhook_secret']) ? '••••••••  (leave blank to keep)' : 'Webhook signing secret' ?>">
+                </div>
+                <div class="admin-gw-field">
+                    <label style="">Checkout Rail</label>
+                    <select style="width:100%; padding:8px 12px; border:1px solid var(--cv-border-default); border-radius:6px; background:var(--cv-bg-surface); color:var(--cv-text-primary); font-size:.9rem;" name="checkout_mode">
+                        <option value="direct" <?= ($config['checkout_mode'] ?? 'direct') === 'direct' ? 'selected' : '' ?>>Direct to your wallet (non-custodial, 1.00%)</option>
+                        <option value="nowpayments" <?= ($config['checkout_mode'] ?? '') === 'nowpayments' ? 'selected' : '' ?>>Processed — custodial, pilot (0.50%, BTC / USDT-TRC20 only)</option>
+                    </select>
+                </div>
+                <div class="admin-gw-field">
+                    <label style="">Processed-rail coin (only used when the rail above is “Processed”)</label>
+                    <select style="width:100%; padding:8px 12px; border:1px solid var(--cv-border-default); border-radius:6px; background:var(--cv-bg-surface); color:var(--cv-text-primary); font-size:.9rem;" name="nowpayments_coin">
+                        <option value="BTC" <?= strtoupper((string) ($config['nowpayments_coin'] ?? 'BTC')) === 'BTC' ? 'selected' : '' ?>>BTC</option>
+                        <option value="USDT-TRC20" <?= strtoupper((string) ($config['nowpayments_coin'] ?? '')) === 'USDT-TRC20' ? 'selected' : '' ?>>USDT (TRC-20)</option>
+                    </select>
+                </div>
+                <div class="admin-gw-field">
+                    <label style="">Gateway Currency (USD, NGN, EUR, GBP)</label>
                     <input style="width:100%; padding:8px 12px; border:1px solid var(--cv-border-default); border-radius:6px; background:var(--cv-bg-surface); color:var(--cv-text-primary); font-size:.9rem;" name="gateway_currency" value="<?= e((string) ($config['gateway_currency'] ?? 'USD')) ?>" placeholder="USD">
                 </div>
-                <button class="admin-gw-btn-save" type="submit">Save Plisio Config</button>
+                <button class="admin-gw-btn-save" type="submit">Save BlockPayne Config</button>
             </form>
             <p style="color:var(--cv-text-secondary);font-size:var(--cv-text-xs);margin-top:var(--cv-space-2);display:flex;align-items:center;gap:var(--cv-space-2);">
-                Webhook URL: <code id="webhook-plisio"><?= e($webhookUrl('plisio')) ?></code>
-                <button type="button" class="cv-btn cv-btn--secondary" style="padding:2px var(--cv-space-2);font-size:var(--cv-text-xs);" data-copy-target="#webhook-plisio">Copy</button>
-                — add this in your Plisio dashboard.
+                Webhook URL: <code id="webhook-blockpayne"><?= e($webhookUrl('blockpayne')) ?></code>
+                <button type="button" class="cv-btn cv-btn--secondary" style="padding:2px var(--cv-space-2);font-size:var(--cv-text-xs);" data-copy-target="#webhook-blockpayne">Copy</button>
+                — add this in your BlockPayne dashboard (events invoice.confirmed).
+            </p>
+            <p style="color:var(--cv-text-secondary);font-size:var(--cv-text-xs);margin-top:var(--cv-space-2);">
+                The “Processed (custodial)” rail is settled by BlockPayne's processed provider (BTC and USDT-TRC20 only) and is
+                pilot-gated on their side — if it is not yet enabled for your account, invoice creation fails with a clear error;
+                switch the rail back to “Direct to your wallet” to keep accepting crypto while the processed rail is off.
             </p>
         <?php elseif ($gateway['slug'] === 'paypal'): ?>
             <form method="post" action="/admin/gateways/paypal/config" style="margin-top:var(--cv-space-3);"><?= csrf_field() ?>

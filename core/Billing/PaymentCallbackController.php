@@ -140,9 +140,15 @@ final class PaymentCallbackController
         }
 
         $client = $prepared['client'];
+
+        // BlockPayne's inline checkout is keyed by the SERVER-created invoice
+        // id (INV-…) returned from the authenticated /invoices create below —
+        // its inline.js takes no publishable key, so unlike PayHub there is
+        // no public key to require here. The API key never leaves the server;
+        // the popup only receives the invoice id this endpoint minted.
         $publicKey = (string) ($prepared['config']['public_key'] ?? '');
 
-        if ($publicKey === '') {
+        if ($slug !== 'blockpayne' && $publicKey === '') {
             $reason = 'Inline checkout needs a Public Key — set it in Admin → Gateways, or use the redirect flow.';
             $this->writeGatewayLog($slug, $invoiceId, (int) $client['id'], 'FAILED', $reason);
 
@@ -199,6 +205,26 @@ final class PaymentCallbackController
             $slug, $invoiceId, (int) $client['id'], 'SUCCESS',
             "Inline checkout initialised, gateway ref={$gatewayReference}"
         );
+
+        if ($slug === 'blockpayne') {
+            // BlockPayne inline.js: BlockPayne.setup({ invoice_id }) opens the
+            // modal against the invoice created above. The popup's own
+            // "success" is never proof — the browser is still sent through
+            // the server-side callback below, which polls the authenticated
+            // invoice endpoint before anything is recorded.
+            return $this->json([
+                'success' => true,
+                'gateway' => 'blockpayne',
+                'invoiceId' => $gatewayReference,
+                'reference' => $prepared['reference'],
+                'amount' => $prepared['amount'],
+                'currency' => $prepared['currency'],
+                'email' => (string) $client['email'],
+                'callbackUrl' => '/pay/' . rawurlencode($slug) . '/callback'
+                    . '?reference=' . rawurlencode($prepared['reference'])
+                    . '&trxref=' . rawurlencode($prepared['reference']),
+            ]);
+        }
 
         return $this->json([
             'success' => true,
@@ -482,7 +508,7 @@ final class PaymentCallbackController
         if ($verification['success']) {
             error_log("[PAYMENT] Payment verified successfully for invoice {$invoiceId}");
 
-            $verification['amount'] = $this->toInvoiceCurrency($verification['amount'], $config, $invoiceId, '[PAYMENT]');
+            $verification['amount'] = $this->toInvoiceCurrency($verification['amount'], $config, $invoiceId, '[PAYMENT]', $verification['metadata']['charged_currency'] ?? null);
 
             $this->recordIfNew($slug, $verification, $invoiceId);
 
@@ -546,7 +572,7 @@ final class PaymentCallbackController
         $invoiceId = $this->invoiceIdFrom($verification);
 
         if ($verification['success'] && $invoiceId !== null) {
-            $verification['amount'] = $this->toInvoiceCurrency($verification['amount'], $config, $invoiceId, '[PAYMENT-WEBHOOK]');
+            $verification['amount'] = $this->toInvoiceCurrency($verification['amount'], $config, $invoiceId, '[PAYMENT-WEBHOOK]', $verification['metadata']['charged_currency'] ?? null);
 
             $this->recordIfNew($slug, $verification, $invoiceId);
         }
@@ -568,9 +594,13 @@ final class PaymentCallbackController
      *
      * @param array<string, mixed> $config
      */
-    private function toInvoiceCurrency(float $gatewayAmount, array $config, int $invoiceId, string $logPrefix): float
+    private function toInvoiceCurrency(float $gatewayAmount, array $config, int $invoiceId, string $logPrefix, mixed $chargedCurrency = null): float
     {
-        $gatewayCurrency = strtoupper(trim((string) ($config['gateway_currency'] ?? 'NGN'))) ?: 'NGN';
+        // A gateway that reports which currency it actually charged in (via
+        // its verification metadata) overrides the admin-configured
+        // gateway_currency — BlockPayne, for one, always quotes in the
+        // currency the invoice was created with, whatever the config says.
+        $gatewayCurrency = strtoupper(trim((string) ($chargedCurrency ?? ($config['gateway_currency'] ?? 'NGN')))) ?: 'NGN';
         $invoice = $this->invoices->find($invoiceId);
 
         $invoiceCurrencyId = ($invoice !== null && $invoice['currency_id'] !== null) ? (int) $invoice['currency_id'] : null;
@@ -675,9 +705,10 @@ final class PaymentCallbackController
                 (string) $request->header('X-Payhub-Signature', $request->header('x-payhub-signature', '')),
                 (string) ($config['secret_key'] ?? '')
             ),
-            'plisio' => PlisioGateway::verifySignature(
-                $request->input(),
-                (string) ($config['api_key'] ?? '')
+            'blockpayne' => BlockPayneGateway::verifySignature(
+                $request->rawBody(),
+                (string) $request->header('X-BlockPayne-Signature', ''),
+                (string) ($config['webhook_secret'] ?? '')
             ),
             default => false,
         };

@@ -93,13 +93,18 @@ final class SecurityHeaders
         // re-adding it would silently re-enable every injected inline
         // script across the app, which is what this class exists to stop.
         //
+        // blockpayne.payhub.com.ng serves BlockPayne's crypto inline.js the
+        // same way: the SDK is injected on demand by app.js behind a
+        // [data-blockpayne-pay] button, its modal is an iframe on that
+        // origin, and neither origin ever earns 'unsafe-inline'.
+        //
         // Tawk.To (the tawk-to addon's live-chat widget) is allowed only
         // when the addon is actively rendering a widget on this page — the
         // inline embed is nonce-stamped by the widget partial and the loader
         // script + websocket origins are appended here. Off by default so a
         // deactivated addon doesn't widen the surface at all.
-        $scriptSrc = "'self' 'nonce-" . self::nonce() . "' https://merchant.payhub.com.ng";
-        $connectSrc = "'self' https://merchant.payhub.com.ng";
+        $scriptSrc = "'self' 'nonce-" . self::nonce() . "' https://merchant.payhub.com.ng https://blockpayne.payhub.com.ng";
+        $connectSrc = "'self' https://merchant.payhub.com.ng https://blockpayne.payhub.com.ng";
         // Google Fonts is loaded by every layout (client/admin/installer,
         // via <link preconnect> + stylesheet) and the 404 page. The
         // stylesheet comes from fonts.googleapis.com (style-src), the font
@@ -130,7 +135,7 @@ final class SecurityHeaders
                 'Content-Security-Policy',
                 "default-src 'self'; script-src {$scriptSrc}; style-src {$styleSrc}; "
                 . "img-src 'self' data: https:; font-src {$fontSrc}; connect-src {$connectSrc}; "
-                . "frame-src 'self' https://merchant.payhub.com.ng; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https:"
+                . "frame-src 'self' https://merchant.payhub.com.ng https://blockpayne.payhub.com.ng; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https:"
             );
     }
 }

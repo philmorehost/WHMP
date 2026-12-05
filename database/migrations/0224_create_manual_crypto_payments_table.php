@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 // Manual cryptocurrency payments (USDT TRC-20) — the human-reviewed
-// alternative to the Plisio gateway. The client pays the quoted USD amount
+// alternative to the automated BlockPayne crypto gateway. The client pays the quoted USD amount
 // to the admin's TRC-20 wallet, uploads proof (screenshot / TXID), and an
 // admin approves before the invoice is marked paid (deposit invoices then
 // become wallet credit through the ordinary payment pipeline).

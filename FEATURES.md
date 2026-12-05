@@ -24,7 +24,7 @@ Generated from the live codebase.
 - **Recurring billing** ⏱ — daily sweep generates renewal invoices ahead of the due date across every active service.
 - **Automatic card charging** 🆕 ⏱ — saved payment methods are charged automatically on the due date so renewals don't lapse; failures fall through to dunning.
 - **Dunning & reminders** ⏱ — overdue-invoice chasing and pre-renewal reminder emails.
-- **Payment gateways** — Paystack, Flutterwave, PayPal, Payhub, Plisio (crypto), and manual; redirect and tokenized flows with verified webhooks.
+- **Payment gateways** — Paystack, Flutterwave, PayPal, Payhub, BlockPayne (crypto), and manual; redirect and tokenized flows with verified webhooks.
 - **Multi-currency** — per-client currencies, live conversion, client-facing currency switcher.
 - **Tax & VAT** — per-country/state tax rules with EU VIES VAT-number validation.
 - **Wallet / account credit** — client credit ledger applied to invoices or issued as refunds.
@@ -189,7 +189,7 @@ Point one system cron at `bin/cron.php`; it runs each job on its own schedule.
 
 ## Integrations
 
-- **Payment gateways:** Paystack · Flutterwave · PayPal · Payhub · Plisio (crypto) · Manual
+- **Payment gateways:** Paystack · Flutterwave · PayPal · Payhub · BlockPayne (crypto) · Manual
 - **Domain registrars:** ResellerClub · Namecheap · ConnectReseller · Upperlink · Local
 - **Server control panels:** cPanel/WHM · CyberPanel · InterServer VPS · Nocix (dedicated) · Local
 - **Notifications:** Discord
