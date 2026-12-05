@@ -56,6 +56,7 @@ $storefrontBanner = $premiumChrome && !$storefrontHome && $pageBanner !== false
          admin and installer layouts have always carried this; the client one
          did not. -->
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <?= $view->partial('partials.speculation-rules') ?>
     <?php
     // Was a str_replace list of exact "CodeVault " prefixes, which missed a
     // bare 'CodeVault' title — the client login and register pages pass

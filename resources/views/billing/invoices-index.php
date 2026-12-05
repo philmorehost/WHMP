@@ -444,16 +444,23 @@ $totalPages = max(1, (int) ceil($results['total'] / $results['perPage']));
     </div>
 <?php endif; ?>
 
-<!-- Status Filter Tabs -->
-<div class="admin-status-tabs">
-    <a href="/admin/invoices" class="admin-status-tab <?= $statusFilter === '' ? 'active' : '' ?>">
-        All (<?= $results['total'] ?>)
+<!-- Status Filter Tabs — live: app.js prefetches every tab's fragment from
+     /admin/invoices/data on load and swaps the rows instantly on click (no
+     page reload, 0-second tab switches). Counts are refreshed from the same
+     endpoint. Paid Today = settled with a paid_at stamp inside today. -->
+<?php $tabCounts = $counts ?? []; ?>
+<div class="admin-status-tabs" id="invoice-status-tabs">
+    <a href="/admin/invoices" data-invoice-tab data-tab-status="" class="admin-status-tab <?= $statusFilter === '' ? 'active' : '' ?>">
+        All (<span data-tab-count="all"><?= (int) ($tabCounts['all'] ?? $results['total']) ?></span>)
     </a>
-    <a href="/admin/invoices?status=unpaid" class="admin-status-tab <?= $statusFilter === 'unpaid' ? 'active' : '' ?>">
-        🔴 Unpaid
+    <a href="/admin/invoices?status=paid_today" data-invoice-tab data-tab-status="paid_today" class="admin-status-tab <?= $statusFilter === 'paid_today' ? 'active' : '' ?>">
+        🟢 Paid Today (<span data-tab-count="paid_today"><?= (int) ($tabCounts['paid_today'] ?? 0) ?></span>)
     </a>
-    <a href="/admin/invoices?status=paid" class="admin-status-tab <?= $statusFilter === 'paid' ? 'active' : '' ?>">
-        🟢 Paid
+    <a href="/admin/invoices?status=unpaid" data-invoice-tab data-tab-status="unpaid" class="admin-status-tab <?= $statusFilter === 'unpaid' ? 'active' : '' ?>">
+        🔴 Unpaid (<span data-tab-count="unpaid"><?= (int) ($tabCounts['unpaid'] ?? 0) ?></span>)
+    </a>
+    <a href="/admin/invoices?status=paid" data-invoice-tab data-tab-status="paid" class="admin-status-tab <?= $statusFilter === 'paid' ? 'active' : '' ?>">
+        ✅ Paid (<span data-tab-count="paid"><?= (int) ($tabCounts['paid'] ?? 0) ?></span>)
     </a>
 </div>
 
@@ -487,7 +494,14 @@ $totalPages = max(1, (int) ceil($results['total'] / $results['perPage']));
 <!-- Search Toolbar -->
 <div class="admin-toolbar">
     <div>
-        <?= $view->partial('partials.table-search', ['target' => '#invoices-table', 'placeholder' => 'Search by invoice #, client name, or email...']) ?>
+        <?php // Live search (app.js): debounced fetch to /admin/invoices/data — ANY word or
+              // number matches across invoice #, client name, email, amount, status and dates,
+              // with results re-rendered in place, 0 page reloads. The old partial only hid
+              // rows already in the DOM, so on this paginated table a match on any other
+              // page looked like "no results". ?>
+        <input type="search" class="cv-input" id="invoice-live-search" data-invoice-live-search
+               placeholder="Search invoices — any word or number: INV-123, client, email, amount, status…"
+               aria-label="Search invoices" autocomplete="off" style="max-width:26rem;">
     </div>
     <div style="flex:0 0 auto;min-width:0;">
         <?= $view->partial('partials.table-filter', [
@@ -547,52 +561,14 @@ $totalPages = max(1, (int) ceil($results['total'] / $results['perPage']));
                     ]) ?>
                 </thead>
                 <tbody>
-                <?php foreach ($results['data'] as $invoice): ?>
-                    <tr>
-                        <td>
-                            <?php if ($invoice['status'] === 'unpaid'): ?>
-                                <input type="checkbox" name="invoice_ids[]" value="<?= (int) $invoice['id'] ?>" data-invoice-checkbox data-select-all-item="[data-invoice-checkbox]" aria-label="Select invoice <?= (int) $invoice['id'] ?>" style="cursor:pointer;">
-                            <?php endif; ?>
-                        </td>
-                        <td>
-                            <a href="/admin/invoices/<?= (int) $invoice['id'] ?>"><strong>INV-<?= (int) $invoice['id'] ?></strong></a>
-                        </td>
-                        <td>
-                            <div style="display: flex; flex-direction: column; gap: 4px;">
-                                <strong><?= e($invoice['first_name'] . ' ' . $invoice['last_name']) ?></strong>
-                                <span style="font-size: .8rem; color: var(--cv-text-secondary);"><?= e($invoice['client_email']) ?></span>
-                            </div>
-                        </td>
-                        <td>
-                            <span style="font-family: 'Monaco', 'Courier New', monospace; font-weight: 700;">
-                                <?php // NULL currency_id means "stored in the base currency already" — rate 1.0, never re-converted (see CurrencyService::formatLocked). ?>
-                                <?= e($invoice['currency_symbol'] ?? '$') ?><?= number_format(round((float) $invoice['total'] * ($invoice['currency_id'] !== null ? (float) ($invoice['currency_rate'] ?: 1) : 1.0), 2), 2) ?>
-                            </span>
-                            <span style="font-size: .75rem; color: var(--cv-text-secondary); margin-left: 6px;">
-                                <?= e($invoice['currency_code'] ?? 'USD') ?>
-                            </span>
-                        </td>
-                        <td style="font-size: .9rem; color: var(--cv-text-secondary);"><?= e($invoice['due_date']) ?></td>
-                        <td>
-                            <?php if ($invoice['status'] === 'paid'): ?>
-                                <span class="admin-badge admin-badge--paid">Paid</span>
-                            <?php elseif ($invoice['status'] === 'unpaid'): ?>
-                                <span class="admin-badge admin-badge--unpaid">Unpaid</span>
-                            <?php else: ?>
-                                <span class="admin-badge admin-badge--other"><?= e($invoice['status']) ?></span>
-                            <?php endif; ?>
-                        </td>
-                        <td style="text-align: center;">
-                            <a href="/admin/invoices/<?= (int) $invoice['id'] ?>" class="admin-btn admin-btn--secondary" style="padding: 6px 12px; font-size: .75rem; margin: 0;">View</a>
-                        </td>
-                    </tr>
-                <?php endforeach; ?>
+                <?= $view->partial('billing.invoice-table-rows', ['results' => $results]) ?>
                 </tbody>
             </table>
         </div>
         </form>
 
-        <!-- Pagination -->
+        <!-- Pagination — swapped in place by the live data endpoint -->
+        <div id="invoices-pagination">
         <?= $view->partial('partials.table-pagination', [
             'results' => $results,
             'action' => '/admin/invoices',
@@ -601,5 +577,6 @@ $totalPages = max(1, (int) ceil($results['total'] / $results['perPage']));
             'sort' => $sort ?? null,
             'label' => 'invoices',
         ]) ?>
+        </div>
     <?php endif; ?>
 </div>
