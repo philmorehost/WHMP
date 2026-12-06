@@ -10,6 +10,9 @@ use CodeVault\Billing\RecurringInvoiceController;
 /** @var CodeVault\Router $router */
 
 $router->get('/client/invoices', [ClientInvoiceController::class, 'index']);
+// Literal path BEFORE /client/invoices/{id} (the router matches in order).
+// Live fragment for the 0-second tabs + free search on My Invoices.
+$router->get('/client/invoices/data', [ClientInvoiceController::class, 'data']);
 $router->post('/client/invoices/mass-pay', [ClientInvoiceController::class, 'massPay']);
 $router->get('/client/invoices/{id}', [ClientInvoiceController::class, 'show']);
 $router->get('/client/invoices/{id}/pdf', [ClientInvoiceController::class, 'downloadPdf']);
@@ -37,6 +40,10 @@ $router->get('/pay/{gateway}/callback', [PaymentCallbackController::class, 'call
 $router->post('/pay/{gateway}/webhook', [PaymentCallbackController::class, 'webhook']);
 
 $router->get('/admin/invoices', [AdminInvoiceController::class, 'index']);
+// Literal path BEFORE /admin/invoices/{id} (see the comment below the
+// create routes — the router matches in registration order). Live fragment
+// for the 0-second status tabs + free search on the admin invoices list.
+$router->get('/admin/invoices/data', [AdminInvoiceController::class, 'data']);
 
 // Manual crypto payment review queue (USDT TRC-20 proofs).
 $router->get('/admin/crypto-payments', [\CodeVault\Billing\AdminCryptoManualController::class, 'index']);
