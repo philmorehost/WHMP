@@ -48,6 +48,26 @@ final class BlockPayneGateway implements GatewayModule
 {
     private const BASE_URL = 'https://blockpayne.payhub.com.ng/api/v1';
 
+    /**
+     * How long the synced coin lists stay fresh. BlockPayne wallets come and
+     * go (maintenance, new listings) but not by the minute — ten minutes
+     * keeps the admin card and the custodial-rail coin choice in step with
+     * the dashboard without hammering /balance on every page view.
+     */
+    private const COINS_TTL_SECONDS = 600;
+
+    /**
+     * Documented launch coin sets, used ONLY when both endpoints are
+     * unreachable AND no previous sync has ever been cached — never shown as
+     * if it were live data (the cache records which of the two it is).
+     */
+    private const FALLBACK_DIRECT_COINS = ['BTC', 'BCH', 'LTC', 'ETH', 'USDT-TRC20', 'USDT-ERC20'];
+    private const FALLBACK_CUSTODIAL_COINS = ['BTC', 'USDT-TRC20'];
+
+    /** Per-process memo so a request that touches the lists twice (card render
+     * + a capture) reads the cache file once. */
+    private static ?array $coinsMemo = null;
+
     public function __construct(
         private readonly HttpClient $http
     ) {
@@ -69,7 +89,14 @@ final class BlockPayneGateway implements GatewayModule
             'api_key' => ['type' => 'password', 'label' => 'API Key (bp_live_…)', 'default' => ''],
             'webhook_secret' => ['type' => 'password', 'label' => 'Webhook Secret', 'default' => ''],
             'checkout_mode' => ['type' => 'select', 'label' => 'Checkout Rail', 'options' => ['direct' => 'Direct to wallet (non-custodial)', 'nowpayments' => 'Processed (custodial, pilot)'], 'default' => 'direct'],
-            'nowpayments_coin' => ['type' => 'select', 'label' => 'Processed-rail coin (BTC / USDT-TRC20)', 'options' => ['BTC' => 'BTC', 'USDT-TRC20' => 'USDT (TRC-20)'], 'default' => 'BTC'],
+            // The processed-rail coin is AUTO-SYNCED from BlockPayne's live
+            // coin list (GET /provider) — the admin card renders whatever
+            // BlockPayne currently accepts. This select only fixes the
+            // PREFERRED coin; if BlockPayne has since dropped it, the
+            // capture falls back to the first active processed coin, and
+            // these two documented entries are the last-resort default when
+            // even the sync cache is empty.
+            'nowpayments_coin' => ['type' => 'select', 'label' => 'Preferred processed-rail coin (auto-synced; used when BlockPayne lists it as active)', 'options' => ['BTC' => 'BTC', 'USDT-TRC20' => 'USDT (TRC-20)'], 'default' => 'BTC'],
             'gateway_currency' => ['type' => 'text', 'label' => 'Gateway Currency (USD, NGN, EUR, GBP)', 'default' => 'USD'],
         ];
     }
@@ -132,10 +159,14 @@ final class BlockPayneGateway implements GatewayModule
         ];
 
         if ($checkoutMode === 'nowpayments') {
-            // Processed (custodial) rail: USD-priced, one fixed coin
-            // (BTC or USDT-TRC20), explicitly idempotent.
+            // Processed (custodial) rail: USD-priced, one fixed coin,
+            // explicitly idempotent. The coin is NOT hardcoded: it comes from
+            // the auto-synced processed-rail coin list (GET /provider, cached)
+            // — the admin's preferred coin is used while BlockPayne still
+            // lists it as active, otherwise the first active processed coin
+            // is sent so a dropped listing can never break checkout.
             $payload['checkout_mode'] = 'nowpayments';
-            $payload['currency'] = strtoupper(trim((string) ($params['config']['nowpayments_coin'] ?? 'BTC'))) ?: 'BTC';
+            $payload['currency'] = $this->resolveProcessedCoin($params['config']);
             $payload['idempotency_key'] = $reference;
         }
 
@@ -300,6 +331,366 @@ final class BlockPayneGateway implements GatewayModule
     public function chargeToken(array $params): array
     {
         return ['success' => false, 'message' => 'Tokenization is not supported by the BlockPayne module.'];
+    }
+
+    /**
+     * The active cryptocurrency accepted on BlockPayne, BOTH rails, synced
+     * live from the API — nothing in WHMP hardcodes the coin list:
+     *
+     *   direct    → GET /balance  → `active_wallets`  (the merchant's own
+     *                non-custodial receive wallets currently online; the
+     *                buyer pays any of these and the inline checkout offers
+     *                exactly this set at payment time via currency AUTO).
+     *   custodial → GET /provider → the processed rail's supported coins
+     *                (BTC / USDT-TRC20 while piloted) and whether the rail
+     *                is enabled for this account at all.
+     *
+     * The result is cached (storage/cache, TTL ~10 min) so neither the admin
+     * gateways page nor invoice creation hits the API every time, and a
+     * failed refresh keeps serving the last good lists marked `stale`.
+     * `fetched_at`/`stale`/`fallback` let the admin card say honestly what
+     * it is showing.
+     *
+     * @param array<string, mixed> $config
+     * @return array{direct: array<int, string>, custodial: array<int, string>, custodial_enabled: ?bool, fetched_at: int, stale: bool, fallback: bool}
+     */
+    public function activeCoins(array $config, bool $forceRefresh = false): array
+    {
+        if (self::$coinsMemo !== null && !$forceRefresh) {
+            return self::$coinsMemo;
+        }
+
+        $cacheFile = $this->coinsCacheFile();
+        $cached = $this->readCoinsCache($cacheFile);
+
+        if (!$forceRefresh && $cached !== null && (time() - (int) ($cached['fetched_at'] ?? 0)) < self::COINS_TTL_SECONDS) {
+            self::$coinsMemo = $cached;
+
+            return $cached;
+        }
+
+        $apiKey = (string) ($config['api_key'] ?? '');
+
+        if ($apiKey === '') {
+            // No key configured yet: nothing to sync — surface the documented
+            // defaults clearly marked as fallback, never as live data.
+            $fallback = $this->fallbackCoins();
+
+            return $fallback;
+        }
+
+        $direct = [];
+        $custodial = [];
+        $custodialEnabled = null;
+
+        try {
+            $balanceBody = (string) ($this->http->request('GET', self::BASE_URL . '/balance', $this->headers($apiKey))['body'] ?? '');
+            $balance = json_decode($balanceBody, true);
+            $direct = self::normalizeCoinList($balance['active_wallets'] ?? null);
+
+            $providerBody = (string) ($this->http->request('GET', self::BASE_URL . '/provider', $this->headers($apiKey))['body'] ?? '');
+            $provider = json_decode($providerBody, true);
+            // The provider payload's exact shape may evolve (coins under
+            // several possible keys, at the top or nested); the normaliser
+            // walks the whole document looking for the first coin-shaped
+            // list, and the enabled flag under any enabled/active/is_enabled
+            // key at the top level or one level deep.
+            $custodial = self::normalizeCoinList(self::firstCoinListIn($provider));
+            $custodialEnabled = self::providerEnabled($provider);
+        } catch (\Throwable) {
+            // Network/API failure: fall through to the cache-or-fallback
+            // handling below rather than breaking the page or the checkout.
+        }
+
+        if ($direct === [] && $custodial === [] && $cached !== null) {
+            // Refresh failed but we have a previous good sync — serve it
+            // stale and honest rather than blanking the coin lists.
+            $stale = $cached;
+            $stale['stale'] = true;
+            self::$coinsMemo = $stale;
+
+            return $stale;
+        }
+
+        if ($direct === [] && $custodial === [] && $cached === null) {
+            // Nothing synced and nothing cached — documented defaults,
+            // clearly marked as fallback (not live data). Covers both an
+            // exception (transport failure) and an HTTP error whose body
+            // simply isn't a coin payload.
+            return $this->fallbackCoins();
+        }
+
+        $partiallyStale = false;
+
+        // Partial success: one endpoint answering must never blank the other
+        // rail — keep the last synced list for the failing rail (or the
+        // documented default when there is none) and mark the mix stale so
+        // the admin card says so.
+        if ($direct === []) {
+            $direct = $cached['direct'] ?? self::FALLBACK_DIRECT_COINS;
+            $partiallyStale = true;
+        }
+
+        if ($custodial === []) {
+            $custodial = $cached['custodial'] ?? self::FALLBACK_CUSTODIAL_COINS;
+            $partiallyStale = true;
+        }
+
+        $fresh = [
+            'direct' => $direct,
+            'custodial' => $custodial,
+            'custodial_enabled' => $custodialEnabled,
+            'fetched_at' => time(),
+            'stale' => $partiallyStale,
+            'fallback' => false,
+        ];
+
+        $this->writeCoinsCache($cacheFile, $fresh);
+        self::$coinsMemo = $fresh;
+
+        return $fresh;
+    }
+
+    /**
+     * Which processed-rail (custodial) coin applies right now: the admin's
+     * preferred coin while BlockPayne still lists it active, otherwise the
+     * first active processed coin, otherwise the preferred value as
+     * configured (the API will reject with its own message if the rail is
+     * entirely unavailable — which surfaces verbatim to admins). Public
+     * because the invoice page's card shows the buyer the same coin the
+     * capture will actually pin.
+     *
+     * @param array<string, mixed> $config
+     */
+    public function resolveProcessedCoin(array $config): string
+    {
+        $preferred = strtoupper(trim((string) ($config['nowpayments_coin'] ?? 'BTC'))) ?: 'BTC';
+
+        try {
+            $coins = $this->activeCoins($config);
+        } catch (\Throwable) {
+            return $preferred;
+        }
+
+        $custodial = $coins['custodial'] ?? [];
+
+        if ($custodial === []) {
+            return $preferred;
+        }
+
+        if (in_array($preferred, $custodial, true)) {
+            return $preferred;
+        }
+
+        // Auto-sync in action: BlockPayne no longer lists the preferred
+        // coin on the processed rail — pay with the first coin it DOES
+        // accept (the create response's own error otherwise would tell the
+        // buyer about a coin we chose out of a hardcoded list, which is
+        // exactly what this replaces).
+        return (string) $custodial[0];
+    }
+
+    /**
+     * storage/cache file backing the sync (same pattern as the cron state
+     * and the PHP-error tail: dirname(__DIR__, 2) is the project root).
+     */
+    private function coinsCacheFile(): string
+    {
+        return dirname(__DIR__, 2) . '/storage/cache/blockpayne-coins.json';
+    }
+
+    /**
+     * Drops the per-process coin memo so the next activeCoins() call re-reads
+     * the cache file (and re-fetches when it expired). Long-lived workers and
+     * the test suite use this; a normal request never needs to.
+     */
+    public static function resetCoinsCache(): void
+    {
+        self::$coinsMemo = null;
+    }
+
+    /** @return array{direct: array<int, string>, custodial: array<int, string>, custodial_enabled: ?bool, fetched_at: int, stale: bool, fallback: bool}|null */
+    private function readCoinsCache(string $cacheFile): ?array
+    {
+        if (!is_file($cacheFile)) {
+            return null;
+        }
+
+        $decoded = json_decode((string) @file_get_contents($cacheFile), true);
+
+        if (!is_array($decoded) || !isset($decoded['fetched_at'])) {
+            return null;
+        }
+
+        return [
+            'direct' => array_values(array_map('strval', is_array($decoded['direct'] ?? null) ? $decoded['direct'] : [])),
+            'custodial' => array_values(array_map('strval', is_array($decoded['custodial'] ?? null) ? $decoded['custodial'] : [])),
+            'custodial_enabled' => isset($decoded['custodial_enabled']) && is_bool($decoded['custodial_enabled']) ? $decoded['custodial_enabled'] : null,
+            'fetched_at' => (int) $decoded['fetched_at'],
+            'stale' => false,
+            'fallback' => false,
+        ];
+    }
+
+    /** @param array{direct: array<int, string>, custodial: array<int, string>, custodial_enabled: ?bool, fetched_at: int, stale: bool, fallback: bool} $coins */
+    private function writeCoinsCache(string $cacheFile, array $coins): void
+    {
+        $dir = dirname($cacheFile);
+        if (!is_dir($dir)) {
+            @mkdir($dir, 0775, true);
+        }
+        @file_put_contents($cacheFile, (string) json_encode($coins));
+    }
+
+    /** @return array{direct: array<int, string>, custodial: array<int, string>, custodial_enabled: ?bool, fetched_at: int, stale: bool, fallback: bool} */
+    private function fallbackCoins(): array
+    {
+        self::$coinsMemo = null;
+
+        return [
+            'direct' => self::FALLBACK_DIRECT_COINS,
+            'custodial' => self::FALLBACK_CUSTODIAL_COINS,
+            'custodial_enabled' => null,
+            'fetched_at' => 0,
+            'stale' => false,
+            'fallback' => true,
+        ];
+    }
+
+    /**
+     * Normalises whatever shape `active_wallets` / the provider payload's
+     * coin list arrives in into a plain uppercase symbol list:
+     *   ["BTC","LTC"]                        → as-is (uppercased)
+     *   [{"currency":"BTC",…}, …]            → ["BTC", …]
+     *   {"BTC":{…},"LTC":{…}}                → ["BTC","LTC"]
+     *   nested {"wallets":[…]}               → walked one level deep
+     * Duplicates and empties dropped; order preserved (the API's order is
+     * the merchant's dashboard order).
+     *
+     * @return array<int, string>
+     */
+    private static function normalizeCoinList(mixed $raw): array
+    {
+        if ($raw === null) {
+            return [];
+        }
+
+        if (is_array($raw) && $raw !== [] && array_is_list($raw) === false) {
+            // Map shape: keys are the coins.
+            $keys = array_keys($raw);
+            if (self::looksLikeSymbols($keys)) {
+                return self::cleanSymbols($keys);
+            }
+        }
+
+        if (!is_array($raw)) {
+            return [];
+        }
+
+        $out = [];
+        foreach ($raw as $entry) {
+            if (is_string($entry)) {
+                $out[] = $entry;
+                continue;
+            }
+            if (is_array($entry)) {
+                foreach (['currency', 'coin', 'symbol', 'code', 'name', 'id'] as $key) {
+                    if (isset($entry[$key]) && is_string($entry[$key]) && $entry[$key] !== '') {
+                        $out[] = $entry[$key];
+                        break;
+                    }
+                }
+            }
+        }
+
+        return self::cleanSymbols($out);
+    }
+
+    /**
+     * Finds the first coin-shaped list inside the provider payload, checking
+     * the likely keys at the top level and one level deep, then any list of
+     * strings that looks like coin symbols.
+     *
+     * @return mixed the raw list (or null when nothing looks like one)
+     */
+    private static function firstCoinListIn(mixed $payload): mixed
+    {
+        if (!is_array($payload)) {
+            return null;
+        }
+
+        $keys = ['supported_coins', 'active_coins', 'coins', 'currencies', 'supported_currencies', 'wallets', 'active_wallets'];
+        foreach ([$payload, ...array_values(array_filter($payload, 'is_array'))] as $level) {
+            foreach ($keys as $key) {
+                if (isset($level[$key]) && is_array($level[$key]) && $level[$key] !== []) {
+                    return $level[$key];
+                }
+            }
+        }
+
+        foreach ($payload as $value) {
+            if (is_array($value) && $value !== [] && array_is_list($value) && self::looksLikeSymbols($value)) {
+                return $value;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Whether the processed rail is enabled for this account, from the
+     * provider payload (enabled/active/is_enabled/approved, top level or one
+     * level deep). Null = the payload doesn't say.
+     */
+    private static function providerEnabled(mixed $payload): ?bool
+    {
+        if (!is_array($payload)) {
+            return null;
+        }
+
+        $keys = ['enabled', 'active', 'is_enabled', 'approved', 'available'];
+        foreach ([$payload, ...array_values(array_filter($payload, 'is_array'))] as $level) {
+            foreach ($keys as $key) {
+                if (isset($level[$key]) && is_bool($level[$key])) {
+                    return $level[$key];
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /** @param array<int, string> $symbols */
+    private static function looksLikeSymbols(array $symbols): bool
+    {
+        if ($symbols === []) {
+            return false;
+        }
+
+        foreach ($symbols as $symbol) {
+            if (!is_string($symbol) || !preg_match('/^[A-Z0-9][A-Z0-9-]{1,15}$/i', $symbol)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * @param array<int, string> $symbols
+     * @return array<int, string>
+     */
+    private static function cleanSymbols(array $symbols): array
+    {
+        $cleaned = [];
+        foreach ($symbols as $symbol) {
+            $symbol = strtoupper(trim((string) $symbol));
+            if ($symbol !== '' && !in_array($symbol, $cleaned, true)) {
+                $cleaned[] = $symbol;
+            }
+        }
+
+        return $cleaned;
     }
 
     /**

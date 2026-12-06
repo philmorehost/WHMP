@@ -45,7 +45,38 @@ final class GatewayController
             'gateways' => $this->gateways->all(),
             'baseUrl' => rtrim((string) $this->config->env('APP_URL', ''), '/'),
             'gatewayLogs' => $logs,
+            // BlockPayne's coin lists are synced live (both rails) so the
+            // card's processed-coin select and the active-coins line reflect
+            // what BlockPayne actually accepts right now — nothing is
+            // hardcoded. Best-effort: a sync failure renders the card with
+            // the documented defaults and a clear "not synced" note.
+            'blockpayneCoins' => $this->blockpayneCoins($this->gateways->findBySlug('blockpayne')),
         ]);
+    }
+
+    /**
+     * Live BlockPayne coin lists for the admin card. Only syncs when an API
+     * key is configured; any failure resolves to null (the card then shows
+     * its documented-fallback state) — the gateways page must never 500
+     * because a third-party API blinked.
+     *
+     * @return array{direct: array<int, string>, custodial: array<int, string>, custodial_enabled: ?bool, fetched_at: int, stale: bool, fallback: bool}|null
+     */
+    private function blockpayneCoins(?array $gatewayRow): ?array
+    {
+        $config = $gatewayRow !== null ? (json_decode((string) ($gatewayRow['config'] ?? '{}'), true) ?: []) : [];
+
+        if (trim((string) ($config['api_key'] ?? '')) === '') {
+            return null;
+        }
+
+        try {
+            $module = $this->modules->get(GatewayModule::class, 'blockpayne');
+
+            return $module instanceof BlockPayneGateway ? $module->activeCoins($config) : null;
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     public function toggle(Request $request, array $params): Response
