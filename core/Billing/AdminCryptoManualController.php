@@ -48,13 +48,17 @@ final class AdminCryptoManualController
 
         $queue = $this->payments->forReview();
 
-        foreach (['pending' => $queue['pending'], 'reviewed' => $queue['reviewed']] as &$rows) {
-            foreach ($rows as &$row) {
-                $row['usd_display'] = $this->formatUsd($row);
+        // NOTE: this must mutate $queue itself. The previous version looped
+        // over a temporary array literal ("foreach (['pending' => ..., ...]
+        // as &$rows)") — by reference over a COPY — so every enrichment was
+        // written onto that throwaway copy-on-write copy and the rows handed
+        // to the view below never carried the key ("Undefined array key
+        // usd_display", with the amount cell collapsing to a bare "USDT").
+        foreach (['pending', 'reviewed'] as $section) {
+            foreach ($queue[$section] as $i => $row) {
+                $queue[$section][$i]['usd_display'] = $this->formatUsd($row);
             }
-            unset($row);
         }
-        unset($rows);
 
         return $this->render('billing.crypto-payments-admin', [
             'pending' => $queue['pending'],
