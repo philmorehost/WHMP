@@ -109,6 +109,45 @@ final class CryptoManualPaymentRepository
         );
     }
 
+    /**
+     * Pending submissions attached to the given invoices — the set an
+     * automatic closer (invoice/order cancellation) has to sweep.
+     *
+     * @param array<int, int> $invoiceIds
+     * @return array<int, array<string, mixed>>
+     */
+    public function pendingForInvoices(array $invoiceIds): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $invoiceIds), static fn (int $id): bool => $id > 0)));
+
+        if ($ids === []) {
+            return [];
+        }
+
+        $placeholders = implode(', ', array_fill(0, count($ids), '?'));
+
+        return $this->db->select(
+            "SELECT * FROM manual_crypto_payments WHERE status = 'pending' AND invoice_id IN ({$placeholders}) ORDER BY id ASC",
+            $ids
+        );
+    }
+
+    /**
+     * Close a pending submission as CANCELLED (not rejected): nothing was
+     * wrong with the client's proof — the invoice it belongs to no longer
+     * exists as a payment demand (invoice/order cancelled), so the submission
+     * is retired rather than held against the client. Status-only guard: an
+     * already-reviewed submission is never rewritten.
+     */
+    public function markCancelled(int $id, string $reason): int
+    {
+        return $this->db->update(
+            "UPDATE manual_crypto_payments SET status = 'cancelled', admin_note = ?, reviewed_at = NOW(), updated_at = NOW()
+             WHERE id = ? AND status = 'pending'",
+            [$reason, $id]
+        );
+    }
+
     public function pendingCount(): int
     {
         $row = $this->db->selectOne("SELECT COUNT(*) AS c FROM manual_crypto_payments WHERE status = 'pending'");

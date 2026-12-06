@@ -41,6 +41,16 @@ final class HookPoints
     public const INVOICE_PAID = 'InvoicePaid';
     public const INVOICE_REFUNDED = 'InvoiceRefunded';
     public const INVOICE_CANCELLED = 'InvoiceCancelled';
+
+    /**
+     * Fired with the ids of invoices that ACTUALLY moved to `cancelled` in
+     * this request — one point for every cancellation path (single cancel,
+     * bulk cancel, dead-service sweep, per-service cascade). Unlike
+     * INVOICE_CANCELLED (declared, never fired — see InvoiceRepository), this
+     * point has existed since birth, so switching it on can never wake up
+     * third-party listeners that have never once run.
+     */
+    public const INVOICES_CANCELLED = 'InvoicesCancelled';
     public const CREDIT_APPLIED = 'CreditApplied';
     public const TRANSACTION_ADDED = 'TransactionAdded';
     public const INVOICE_OVERDUE = 'InvoiceOverdue';

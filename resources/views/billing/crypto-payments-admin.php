@@ -112,8 +112,8 @@
                             <td><?= e((string) $row['invoice_status']) ?></td>
                             <td>
                                 <?php $status = (string) $row['status']; ?>
-                                <span style="font-weight:700;color:<?= $status === 'approved' ? '#15803d' : '#b91c1c' ?>;">
-                                    <?= $status === 'approved' ? '✓ Approved' : '✕ Rejected' ?>
+                                <span style="font-weight:700;color:<?= $status === 'approved' ? '#15803d' : ($status === 'cancelled' ? '#6b7280' : '#b91c1c') ?>;">
+                                    <?= $status === 'approved' ? '✓ Approved' : ($status === 'cancelled' ? '⊘ Cancelled' : '✕ Rejected') ?>
                                 </span>
                             </td>
                             <td style="max-width:30ch;font-size:var(--cv-text-xs);"><?= $row['admin_note'] !== null ? e((string) $row['admin_note']) : '—' ?></td>

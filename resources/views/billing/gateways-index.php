@@ -2,6 +2,19 @@
 /** @var array<int, array<string, mixed>> $gateways */
 /** @var string $baseUrl */
 $webhookUrl = static fn (string $slug): string => $baseUrl . '/pay/' . $slug . '/webhook';
+
+// What each gateway IS, for the card header tile. Unknown slugs (an addon
+// gateway) fall back to a neutral icon instead of disappearing.
+$gwTypes = [
+    'manual' => ['icon' => '🏦', 'kind' => 'Bank transfer'],
+    'paystack' => ['icon' => '💳', 'kind' => 'Cards & bank transfer'],
+    'flutterwave' => ['icon' => '💳', 'kind' => 'Cards & mobile money'],
+    'payhub' => ['icon' => '💳', 'kind' => 'Cards'],
+    'blockpayne' => ['icon' => '₿', 'kind' => 'Cryptocurrency — non-custodial & processed rails'],
+    'paypal' => ['icon' => '🅿️', 'kind' => 'PayPal checkout'],
+    'crypto_manual' => ['icon' => '🪙', 'kind' => 'USDT (TRC-20) — proof reviewed by you'],
+];
+$enabledGateways = array_values(array_filter($gateways, static fn (array $g): bool => (int) ($g['is_enabled'] ?? 0) === 1));
 ?>
 <style>
 .admin-gw-hero {
@@ -90,6 +103,114 @@ $webhookUrl = static fn (string $slug): string => $baseUrl . '/pay/' . $slug . '
     background: linear-gradient(135deg, rgba(107,114,128,.2), rgba(75,85,99,.15));
     color: #6b7280;
     border: 1px solid rgba(107,114,128,.3);
+}
+.admin-gw-badge--reseller {
+    background: linear-gradient(135deg, rgba(139,92,246,.18), rgba(109,40,217,.14));
+    color: #8b5cf6;
+    border: 1px solid rgba(139,92,246,.3);
+}
+.admin-gw-dot {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    margin-right: 6px;
+    vertical-align: middle;
+}
+.admin-gw-dot--on {
+    background: #10b981;
+    box-shadow: 0 0 0 3px rgba(16,185,129,.2);
+}
+.admin-gw-dot--off {
+    background: #9ca3af;
+    box-shadow: 0 0 0 3px rgba(156,163,175,.18);
+}
+.admin-gw-card--enabled {
+    border-left: 3px solid #10b981;
+}
+.admin-gw-card--disabled {
+    border-left: 3px solid var(--cv-border-default);
+    opacity: .82;
+}
+.admin-gw-card--disabled .admin-gw-card__title {
+    color: var(--cv-text-secondary);
+}
+.admin-gw-icon {
+    width: 42px;
+    height: 42px;
+    border-radius: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.25rem;
+    flex: none;
+    background: linear-gradient(135deg, rgba(37,99,235,.12), rgba(37,99,235,.04));
+    border: 1px solid rgba(37,99,235,.22);
+}
+.admin-gw-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+}
+.admin-gw-name {
+    font-weight: 800;
+    font-size: 1.02rem;
+    color: var(--cv-text-primary);
+    margin: 0;
+    line-height: 1.2;
+}
+.admin-gw-kind {
+    font-size: .72rem;
+    color: var(--cv-text-secondary);
+    margin: 2px 0 0;
+}
+.admin-gw-slug {
+    font-family: 'Monaco', 'Courier New', monospace;
+    font-size: .68rem;
+    color: var(--cv-text-secondary);
+    background: var(--cv-bg-surface-sunken);
+    border: 1px solid var(--cv-border-default);
+    border-radius: 4px;
+    padding: 2px 6px;
+    white-space: nowrap;
+}
+.admin-gw-btn--primary {
+    background: linear-gradient(135deg, #10b981, #059669);
+    color: #fff;
+    border: none;
+}
+.admin-gw-btn--primary:hover {
+    background: linear-gradient(135deg, #059669, #047857);
+    border-color: transparent;
+}
+.admin-gw-hero__meta {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-top: 14px;
+    color: #cbd5e1;
+    font-size: .85rem;
+}
+.admin-gw-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: rgba(255,255,255,.08);
+    border: 1px solid rgba(255,255,255,.16);
+    border-radius: 999px;
+    padding: 4px 12px;
+    font-size: .78rem;
+    font-weight: 600;
+    color: #e2e8f0;
+}
+.admin-gw-chip__dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #10b981;
+    box-shadow: 0 0 0 3px rgba(16,185,129,.25);
 }
 .admin-gw-btn {
     background: var(--cv-bg-surface-sunken);
@@ -214,27 +335,46 @@ $webhookUrl = static fn (string $slug): string => $baseUrl . '/pay/' . $slug . '
             <span>Back to Dashboard</span>
         </a>
         <h1 class="admin-gw-hero__title">💳 Payment Gateways</h1>
+        <div class="admin-gw-hero__meta">
+            <span><?= count($enabledGateways) ?> of <?= count($gateways) ?> active</span>
+            <?php foreach ($enabledGateways as $enabledGateway): ?>
+                <span class="admin-gw-chip"><span class="admin-gw-chip__dot"></span><?= e($enabledGateway['name']) ?></span>
+            <?php endforeach; ?>
+            <?php if ($enabledGateways === []): ?>
+                <span style="color:#f87171;font-weight:600;">⚠ No gateway is enabled — clients cannot pay until you switch one on below.</span>
+            <?php endif; ?>
+        </div>
     </div>
 </div>
 
 <?php foreach ($gateways as $gateway): ?>
-    <?php $config = json_decode((string) ($gateway['config'] ?? '{}'), true) ?: []; ?>
-    <div class="admin-gw-card">
+    <?php
+    $config = json_decode((string) ($gateway['config'] ?? '{}'), true) ?: [];
+    $gwType = $gwTypes[(string) $gateway['slug']] ?? ['icon' => '🔌', 'kind' => 'Payment gateway'];
+    ?>
+    <div class="admin-gw-card <?= (int) $gateway['is_enabled'] === 1 ? 'admin-gw-card--enabled' : 'admin-gw-card--disabled' ?>">
         <div class="admin-gw-card__header">
-            <h3 class="admin-gw-card__title"><?= e($gateway['name']) ?></h3>
+            <div class="admin-gw-title-wrap">
+                <span class="admin-gw-icon"><?= $gwType['icon'] ?></span>
+                <div>
+                    <h3 class="admin-gw-name"><?= e($gateway['name']) ?></h3>
+                    <p class="admin-gw-kind"><?= e($gwType['kind']) ?></p>
+                </div>
+                <span class="admin-gw-slug"><?= e($gateway['slug']) ?></span>
+            </div>
             <div class="admin-gw-card__actions">
                 <?php if ($gateway['is_enabled']): ?>
-                    <span class="admin-gw-badge admin-gw-badge--enabled">Enabled</span>
+                    <span class="admin-gw-badge admin-gw-badge--enabled"><span class="admin-gw-dot admin-gw-dot--on"></span>Enabled</span>
                 <?php else: ?>
-                    <span class="admin-gw-badge admin-gw-badge--disabled">Disabled</span>
+                    <span class="admin-gw-badge admin-gw-badge--disabled"><span class="admin-gw-dot admin-gw-dot--off"></span>Disabled</span>
                 <?php endif; ?>
                 <?php $resellerEnabled = (int) ($gateway['reseller_enabled'] ?? 1) === 1; ?>
-                <span class="admin-gw-badge <?= $resellerEnabled ? 'admin-gw-badge--enabled' : 'admin-gw-badge--disabled' ?>"
+                <span class="admin-gw-badge <?= $resellerEnabled ? 'admin-gw-badge--reseller' : 'admin-gw-badge--disabled' ?>"
                       title="<?= $resellerEnabled ? 'Available to reseller customers' : 'Hidden from reseller customers — still available on the main site' ?>">
                     Resellers: <?= $resellerEnabled ? 'On' : 'Off' ?>
                 </span>
                 <form method="post" action="/admin/gateways/<?= e($gateway['slug']) ?>/toggle" style="margin:0;"><?= csrf_field() ?>
-                    <button class="admin-gw-btn" type="submit"><?= $gateway['is_enabled'] ? '🔌 Disable' : '✓ Enable' ?></button>
+                    <button class="admin-gw-btn <?= $gateway['is_enabled'] ? '' : 'admin-gw-btn--primary' ?>" type="submit"><?= $gateway['is_enabled'] ? '🔌 Disable' : '✓ Enable' ?></button>
                 </form>
                 <form method="post" action="/admin/gateways/<?= e($gateway['slug']) ?>/toggle-reseller" style="margin:0;"><?= csrf_field() ?>
                     <button class="admin-gw-btn" type="submit"><?= $resellerEnabled ? '🏪 Disable for Resellers' : '🏪 Enable for Resellers' ?></button>

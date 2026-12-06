@@ -23,6 +23,7 @@ use CodeVault\Billing\InvoiceCancellationService;
 use CodeVault\Billing\FlutterwaveGateway;
 use CodeVault\Billing\CryptoManualGateway;
 use CodeVault\Billing\ManualGateway;
+use CodeVault\Billing\ManualCryptoAutoClose;
 use CodeVault\Billing\PaystackGateway;
 use CodeVault\Billing\PayhubGateway;
 use CodeVault\Billing\PaypalGateway;
@@ -898,7 +899,7 @@ class Kernel
         });
 
         $this->container->singleton(InvoiceRepository::class, function (Container $c) {
-            return new InvoiceRepository($c->make(Database::class));
+            return new InvoiceRepository($c->make(Database::class), $c->make(HookDispatcher::class));
         });
 
         $this->container->singleton(CancellationRequestRepository::class, function (Container $c) {
@@ -1441,6 +1442,22 @@ class Kernel
             }
 
             $this->container->make(FraudService::class)->evaluate((int) $orderId);
+        });
+
+        // Manual-crypto sweep: when invoices are cancelled (single, bulk,
+        // dead-service sweep, per-service cascade — one hook point for every
+        // path), pending USDT proofs attached to them can never be applied,
+        // so they are closed automatically and the operator's notification
+        // channels get the cancellation, closing the loop the "awaiting
+        // review" ping opened.
+        $hooks->register(HookPoints::INVOICES_CANCELLED, function (array $payload) {
+            $invoiceIds = $payload['invoiceIds'] ?? [];
+
+            if (!is_array($invoiceIds) || $invoiceIds === []) {
+                return;
+            }
+
+            $this->container->make(ManualCryptoAutoClose::class)->handle($invoiceIds);
         });
 
         $this->registerNotificationListeners();
