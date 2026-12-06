@@ -234,6 +234,40 @@ final class ClientInvoiceController
 
         $currencyId = $invoice['currency_id'] !== null ? (int) $invoice['currency_id'] : null;
 
+        // BlockPayne card: the accepted-coin lists are synced live from the
+        // API (both rails, cached ~10 min and shared with the admin card) so
+        // the client sees exactly what BlockPayne accepts right now — never
+        // a hardcoded coin list. Best-effort by design: any failure renders
+        // the card with its generic copy, never blocks the invoice page.
+        $blockpayneCoins = null;
+        foreach ($this->gateways->allEnabledForClient($client) as $enabledGateway) {
+            if (($enabledGateway['slug'] ?? '') !== 'blockpayne') {
+                continue;
+            }
+
+            $gatewayConfig = json_decode((string) ($enabledGateway['config'] ?? '{}'), true) ?: [];
+            if (trim((string) ($gatewayConfig['api_key'] ?? '')) === '') {
+                break;
+            }
+
+            try {
+                $blockpayne = \CodeVault\Support\App::container()->make(BlockPayneGateway::class);
+                if ($blockpayne instanceof BlockPayneGateway) {
+                    $blockpayneCoins = $blockpayne->activeCoins($gatewayConfig);
+                    // The coin the processed rail will ACTUALLY pin on this
+                    // capture (preferred coin if still active, else the first
+                    // active processed coin) — the card shows the buyer the
+                    // same coin the charge will use.
+                    if (is_array($blockpayneCoins)) {
+                        $blockpayneCoins['preferred_now'] = $blockpayne->resolveProcessedCoin($gatewayConfig);
+                    }
+                }
+            } catch (\Throwable) {
+                $blockpayneCoins = null;
+            }
+            break;
+        }
+
         return $this->page('billing.client-invoice-show', [
             'invoice' => $invoice,
             'client' => $client,
@@ -242,6 +276,9 @@ final class ClientInvoiceController
             // Reseller customers only see gateways the admin left enabled for resellers;
             // the platform's own clients see every enabled gateway.
             'gateways' => $this->gateways->allEnabledForClient($client),
+            // Auto-synced BlockPayne coin lists (null when BlockPayne is not
+            // on the page, unconfigured, or the API is unreachable).
+            'blockpayneCoins' => $blockpayneCoins,
             'creditBalance' => $this->credit->balance((int) $client['id']),
             // An invoice that locked a currency displays in it. One that never
             // locked (imported, or created before locking existed) is shown in

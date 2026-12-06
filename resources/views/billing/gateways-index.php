@@ -340,10 +340,23 @@ $webhookUrl = static fn (string $slug): string => $baseUrl . '/pay/' . $slug . '
                     </select>
                 </div>
                 <div class="admin-gw-field">
-                    <label style="">Processed-rail coin (only used when the rail above is “Processed”)</label>
+                    <label style="">Preferred processed-rail coin (list auto-synced from BlockPayne — you get an error-free fallback if your preferred coin is dropped)</label>
                     <select style="width:100%; padding:8px 12px; border:1px solid var(--cv-border-default); border-radius:6px; background:var(--cv-bg-surface); color:var(--cv-text-primary); font-size:.9rem;" name="nowpayments_coin">
-                        <option value="BTC" <?= strtoupper((string) ($config['nowpayments_coin'] ?? 'BTC')) === 'BTC' ? 'selected' : '' ?>>BTC</option>
-                        <option value="USDT-TRC20" <?= strtoupper((string) ($config['nowpayments_coin'] ?? '')) === 'USDT-TRC20' ? 'selected' : '' ?>>USDT (TRC-20)</option>
+                        <?php
+                        // The coin lists come from the LIVE BlockPayne API
+                        // (GET /balance + GET /provider, cached ~10 min) —
+                        // never a hardcoded set. When no sync exists yet
+                        // (no API key, or first load before the first
+                        // successful sync) the card falls back to the
+                        // documented launch sets and says so.
+                        $bpCoins = $blockpayneCoins ?? null;
+                        $custodialCoins = is_array($bpCoins) && ($bpCoins['custodial'] ?? []) !== [] ? $bpCoins['custodial'] : ['BTC', 'USDT-TRC20'];
+                        $directCoins = is_array($bpCoins) && ($bpCoins['direct'] ?? []) !== [] ? $bpCoins['direct'] : ['BTC', 'BCH', 'LTC', 'ETH', 'USDT-TRC20', 'USDT-ERC20'];
+                        $preferredCoin = strtoupper((string) ($config['nowpayments_coin'] ?? 'BTC')) ?: 'BTC';
+                        ?>
+                        <?php foreach ($custodialCoins as $coin): ?>
+                            <option value="<?= e($coin) ?>" <?= $preferredCoin === strtoupper($coin) ? 'selected' : '' ?>><?= e($coin === 'USDT-TRC20' ? 'USDT (TRC-20)' : $coin) ?></option>
+                        <?php endforeach; ?>
                     </select>
                 </div>
                 <div class="admin-gw-field">
@@ -357,10 +370,39 @@ $webhookUrl = static fn (string $slug): string => $baseUrl . '/pay/' . $slug . '
                 <button type="button" class="cv-btn cv-btn--secondary" style="padding:2px var(--cv-space-2);font-size:var(--cv-text-xs);" data-copy-target="#webhook-blockpayne">Copy</button>
                 — add this in your BlockPayne dashboard (events invoice.confirmed).
             </p>
+            <?php if (is_array($bpCoins) && ($bpCoins['fallback'] ?? false) !== true): ?>
+                <div style="color:var(--cv-text-secondary);font-size:var(--cv-text-xs);margin-top:var(--cv-space-2);border:1px solid var(--cv-border-default);border-radius:8px;padding:10px 12px;background:var(--cv-bg-surface-sunken);">
+                    <strong>Active coins — auto-synced from BlockPayne</strong>
+                    <?php if (($bpCoins['stale'] ?? false) === true): ?>
+                        <span style="color:#b45309;">(partly from last good sync — refresh failed this time)</span>
+                    <?php endif; ?>
+                    <div style="margin-top:6px;">
+                        <span style="color:var(--cv-text-primary);font-weight:600;">Direct (non-custodial):</span>
+                        <?= e(implode(', ', $directCoins)) ?>
+                        — buyers pick any of these in the checkout (kept current automatically).
+                    </div>
+                    <div style="margin-top:4px;">
+                        <span style="color:var(--cv-text-primary);font-weight:600;">Processed (custodial):</span>
+                        <?= e(implode(', ', $custodialCoins)) ?>
+                        <?php if (($bpCoins['custodial_enabled'] ?? null) === false): ?>
+                            <span style="color:#b45309;">— rail currently NOT enabled for your account (pilot)</span>
+                        <?php elseif (($bpCoins['custodial_enabled'] ?? null) === true): ?>
+                            — rail enabled for your account
+                        <?php endif; ?>
+                    </div>
+                    <div style="margin-top:6px;color:var(--cv-text-secondary);">
+                        Synced <?= !empty($bpCoins['fetched_at']) ? e(date('Y-m-d H:i', (int) $bpCoins['fetched_at'])) : '—' ?> · auto-refreshes about every 10 minutes.
+                    </div>
+                </div>
+            <?php else: ?>
+                <div style="color:#b45309;font-size:var(--cv-text-xs);margin-top:var(--cv-space-2);">
+                    Coin lists not synced yet — save your API key and reload this page to pull the live accepted coins from BlockPayne. (Showing documented defaults until then.)
+                </div>
+            <?php endif; ?>
             <p style="color:var(--cv-text-secondary);font-size:var(--cv-text-xs);margin-top:var(--cv-space-2);">
-                The “Processed (custodial)” rail is settled by BlockPayne's processed provider (BTC and USDT-TRC20 only) and is
-                pilot-gated on their side — if it is not yet enabled for your account, invoice creation fails with a clear error;
-                switch the rail back to “Direct to your wallet” to keep accepting crypto while the processed rail is off.
+                The “Processed (custodial)” rail is settled by BlockPayne's processed provider and is pilot-gated on their side —
+                if it is not yet enabled for your account, invoice creation fails with a clear error; switch the rail back to
+                “Direct to your wallet” to keep accepting crypto while the processed rail is off.
             </p>
         <?php elseif ($gateway['slug'] === 'paypal'): ?>
             <form method="post" action="/admin/gateways/paypal/config" style="margin-top:var(--cv-space-3);"><?= csrf_field() ?>

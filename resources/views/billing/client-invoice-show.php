@@ -222,6 +222,20 @@ $companyDept ??= 'Payments Dept.';
                                     ?>
                                     <?php if ($gateway['slug'] === 'crypto_manual'): ?>
                                         <p style="color:#6b7280; font-size:var(--cv-text-xs); margin:0 0 var(--cv-space-3) 0;">Send USDT (TRC-20), upload your payment proof, and an admin approves it.</p>
+                                    <?php elseif ($gateway['slug'] === 'blockpayne'): ?>
+                                        <?php
+                                        // The accepted coins are AUTO-SYNCED from BlockPayne (both rails,
+                                        // cached ~10 min) — the card always reflects what BlockPayne
+                                        // accepts right now, never a hardcoded list.
+                                        $bpCoins = $blockpayneCoins ?? null;
+                                        $bpMode = strtolower(trim((string) ($config['checkout_mode'] ?? 'direct'))) ?: 'direct';
+                                        if ($bpMode === 'nowpayments'): ?>
+                                            <p style="color:#6b7280; font-size:var(--cv-text-xs); margin:0 0 var(--cv-space-3) 0;">Pay with crypto — <strong><?= e(is_array($bpCoins) ? (string) ($bpCoins['preferred_now'] ?? strtoupper((string) ($config['nowpayments_coin'] ?? 'BTC'))) : strtoupper((string) ($config['nowpayments_coin'] ?? 'BTC'))) ?></strong> — the amount is charged in that coin.</p>
+                                        <?php elseif (is_array($bpCoins) && ($bpCoins['fallback'] ?? false) !== true && ($bpCoins['direct'] ?? []) !== []): ?>
+                                            <p style="color:#6b7280; font-size:var(--cv-text-xs); margin:0 0 var(--cv-space-3) 0;">Pay with crypto — <strong><?= e(implode(', ', $bpCoins['direct'])) ?></strong> — pick your coin in the checkout. The coin list updates automatically.</p>
+                                        <?php else: ?>
+                                            <p style="color:#6b7280; font-size:var(--cv-text-xs); margin:0 0 var(--cv-space-3) 0;">Pay with crypto — choose your coin (BTC, LTC, ETH, USDT and more) in the secure checkout.</p>
+                                        <?php endif; ?>
                                     <?php else: ?>
                                         <p style="color:#6b7280; font-size:var(--cv-text-xs); margin:0 0 var(--cv-space-3) 0;">Secure instant online payment processing.</p>
                                     <?php endif; ?>
