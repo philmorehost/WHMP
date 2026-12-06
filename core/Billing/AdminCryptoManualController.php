@@ -23,6 +23,10 @@ use CodeVault\View;
  * Approval records the invoice's REMAINING balance, not the submission's
  * USD figure: the USD figure is what the client was told to send; the
  * books are settled in the invoice's own currency, by what is still owed.
+ *
+ * If the invoice was already paid by the time the proof is reviewed, the
+ * submission is approved automatically WITHOUT recording a second payment;
+ * if the invoice was cancelled, the submission is closed as cancelled.
  */
 final class AdminCryptoManualController
 {
@@ -131,14 +135,49 @@ final class AdminCryptoManualController
             return $this->back('error', 'The invoice for this payment no longer exists — the submission was rejected.');
         }
 
+        // The invoice is no longer a payment demand at all (cancelled after
+        // the proof landed — the cancellation sweep normally closes pending
+        // submissions by itself, this catches the stragglers): retire the
+        // submission as cancelled instead of approving a payment onto a
+        // cancelled invoice or rejecting a perfectly good proof.
+        if ((string) $invoice['status'] === 'cancelled') {
+            $this->payments->markCancelled((int) $payment['id'], "Invoice #{$invoice['id']} is cancelled — nothing to apply this payment to.");
+            $this->activity->log(
+                'admin',
+                $adminId,
+                'manual_crypto.cancelled',
+                'manual_crypto_payment',
+                (int) $payment['id'],
+                "Manual crypto payment #{$payment['id']} closed — invoice #{$invoice['id']} is cancelled."
+            );
+            return $this->back('notice', 'That invoice is cancelled — the submission was closed automatically.');
+        }
+
         $remaining = round((float) $invoice['total'] - $this->transactions->totalCompletedForInvoice((int) $invoice['id']), 2);
 
         if ($remaining <= 0) {
-            // Someone (or another gateway) paid it while the proof sat in
-            // the queue. Do not record a second payment — reject the
-            // submission with that explanation instead.
-            $this->payments->markRejected($payment['id'], $adminId, 'The invoice was already paid by another payment before this proof was reviewed.');
-            return $this->back('error', 'That invoice was already paid — the submission was closed without recording a second payment.');
+            // The invoice was settled while the proof sat in the queue —
+            // another gateway, a manual mark-paid, wallet credit. Nothing is
+            // wrong with the proof, and no second payment may be recorded.
+            // So the submission is APPROVED as-is (the books already show the
+            // invoice paid; the client's submission is accepted, not held
+            // against them) — with transaction_id NULL because no payment
+            // was recorded here.
+            $resolvedNote = $note !== ''
+                ? $note
+                : 'Invoice was already paid when this proof was reviewed — approved automatically; no second payment recorded.';
+            $this->payments->markApproved((int) $payment['id'], $adminId, $resolvedNote, 0);
+
+            $this->activity->log(
+                'admin',
+                $adminId,
+                'manual_crypto.auto_approved',
+                'manual_crypto_payment',
+                (int) $payment['id'],
+                "Manual crypto payment #{$payment['id']} auto-approved — invoice #{$invoice['id']} was already paid; no second payment recorded."
+            );
+
+            return $this->back('notice', 'Invoice #' . (int) $invoice['id'] . ' was already paid — the crypto submission was approved automatically. No second payment recorded.');
         }
 
         $result = $this->paymentsService->recordPayment(

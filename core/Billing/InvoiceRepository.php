@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace CodeVault\Billing;
 
 use CodeVault\Database;
+use CodeVault\Hooks\HookDispatcher;
+use CodeVault\Hooks\HookPoints;
 use DateTimeImmutable;
 use RuntimeException;
 
@@ -54,8 +56,30 @@ final class InvoiceRepository
     private ?bool $parentColumn = null;
 
     public function __construct(
-        private readonly Database $db
+        private readonly Database $db,
+        // Optional so hand-constructed callers (tests, scenario harnesses)
+        // keep working; the container always supplies the dispatcher.
+        private readonly ?HookDispatcher $hooks = null
     ) {
+    }
+
+    /**
+     * Fire INVOICES_CANCELLED for invoices that actually moved to
+     * `cancelled` through one of the cancellation methods below. Optional
+     * hook: without a dispatcher (harness construction) the cancel still
+     * works, it just doesn't announce itself.
+     *
+     * @param array<int, int> $ids
+     */
+    private function fireCancelled(array $ids): void
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $ids), static fn (int $id): bool => $id > 0)));
+
+        if ($ids === [] || $this->hooks === null) {
+            return;
+        }
+
+        $this->hooks->fire(HookPoints::INVOICES_CANCELLED, ['invoiceIds' => $ids]);
     }
 
     /** @return array<string, mixed>|null */
@@ -335,6 +359,10 @@ final class InvoiceRepository
         // codebase — firing it now would also switch on third-party listeners that
         // have never once run, which is a behaviour change rather than a fix.
         $this->releaseChildren($id, $settledAt !== '' ? $settledAt : null);
+
+        // Every cancellation path reaches the invariant above through this
+        // method — announce the cancellation exactly once, here.
+        $this->fireCancelled([$id]);
     }
 
     /**
@@ -474,10 +502,22 @@ final class InvoiceRepository
     {
         $now = (new DateTimeImmutable())->format('Y-m-d H:i:s');
 
+        // Which unpaid invoices belong to the service NOW — only those move
+        // below, so only they are announced as cancelled.
+        $targeted = array_map('intval', array_column(
+            $this->db->select(
+                "SELECT id FROM invoices WHERE service_id = ? AND status = 'unpaid'",
+                [$serviceId]
+            ),
+            'id'
+        ));
+
         $this->db->update(
             "UPDATE invoices SET status = 'cancelled', is_cancelled = 1, cancelled_at = ?, updated_at = ? WHERE service_id = ? AND status = 'unpaid'",
             [$now, $now, $serviceId]
         );
+
+        $this->fireCancelled($targeted);
     }
 
     /**
@@ -502,10 +542,25 @@ final class InvoiceRepository
         $placeholders = implode(', ', array_fill(0, count($ids), '?'));
         $now = (new DateTimeImmutable())->format('Y-m-d H:i:s');
 
-        return $this->db->update(
+        // Which of the requested invoices are actually unpaid — only those
+        // move below, so only they (not already-paid or already-cancelled ids
+        // that happened to be checked) are announced as cancelled.
+        $targeted = array_map('intval', array_column(
+            $this->db->select(
+                "SELECT id FROM invoices WHERE status = 'unpaid' AND id IN ({$placeholders})",
+                $ids
+            ),
+            'id'
+        ));
+
+        $cancelled = $this->db->update(
             "UPDATE invoices SET status = 'cancelled', is_cancelled = 1, cancelled_at = ?, updated_at = ? WHERE status = 'unpaid' AND id IN ({$placeholders})",
             array_merge([$now, $now], $ids)
         );
+
+        $this->fireCancelled($targeted);
+
+        return $cancelled;
     }
 
     /**
@@ -655,7 +710,17 @@ final class InvoiceRepository
     {
         $now = (new DateTimeImmutable())->format('Y-m-d H:i:s');
 
-        return $this->db->update(
+        // Capture the ids the sweep is about to cancel so they can be
+        // announced (the UPDATE itself only reports a count).
+        $targeted = array_map('intval', array_column(
+            $this->db->select(
+                "SELECT i.id FROM invoices i INNER JOIN services s ON s.id = i.service_id WHERE i.status = 'unpaid' AND s.status IN ('cancelled', 'terminated')",
+                []
+            ),
+            'id'
+        ));
+
+        $cancelled = $this->db->update(
             "UPDATE invoices i
              INNER JOIN services s ON s.id = i.service_id
              SET i.status = 'cancelled', i.is_cancelled = 1, i.cancelled_at = ?, i.updated_at = ?
@@ -663,6 +728,10 @@ final class InvoiceRepository
                AND s.status IN ('cancelled', 'terminated')",
             [$now, $now]
         );
+
+        $this->fireCancelled($targeted);
+
+        return $cancelled;
     }
 
     /**

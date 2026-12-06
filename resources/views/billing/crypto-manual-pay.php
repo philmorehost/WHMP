@@ -20,7 +20,13 @@ $statusLabels = [
     'pending' => 'Awaiting review',
     'approved' => 'Approved',
     'rejected' => 'Rejected',
+    'cancelled' => 'Cancelled',
 ];
+// The reviewer-note column exists when any submission carries a closure
+// reason — a rejection, or an automatic cancellation (invoice/order
+// cancelled — the submission can no longer be applied).
+$notedStatuses = array_values(array_intersect(['rejected', 'cancelled'], array_column($history, 'status')));
+$hasNotedRow = $notedStatuses !== [];
 ?>
 <div class="cv-card" style="max-width:44rem;margin:0 auto;padding:var(--cv-space-6);border-radius:12px;box-shadow:0 10px 15px -3px rgba(0,0,0,0.1);">
     <h1 class="cv-card__title" style="font-family:'Hanken Grotesk',sans-serif;font-weight:800;font-size:1.5rem;margin-bottom:var(--cv-space-2);display:flex;align-items:center;gap:8px;">
@@ -119,7 +125,7 @@ $statusLabels = [
         <h2 style="font-size:var(--cv-text-md);font-weight:800;margin:var(--cv-space-6) 0 var(--cv-space-2);">Previous submissions</h2>
         <table class="cv-table" style="width:100%;">
             <thead>
-                <tr><th style="text-align:left;">Sent</th><th style="text-align:left;">Amount</th><th style="text-align:left;">TXID</th><th style="text-align:left;">Status</th><?php if (in_array('rejected', array_column($history, 'status'), true)): ?><th style="text-align:left;">Reviewer note</th><?php endif; ?></tr>
+                <tr><th style="text-align:left;">Sent</th><th style="text-align:left;">Amount</th><th style="text-align:left;">TXID</th><th style="text-align:left;">Status</th><?php if ($hasNotedRow): ?><th style="text-align:left;">Reviewer note</th><?php endif; ?></tr>
             </thead>
             <tbody>
                 <?php foreach ($history as $row): ?>
@@ -129,12 +135,12 @@ $statusLabels = [
                         <td style="max-width:14ch;overflow:hidden;text-overflow:ellipsis;"> <?= e((string) ($row['txid'] ?? '—')) ?></td>
                         <td>
                             <?php $status = (string) $row['status']; ?>
-                            <span style="font-weight:700;color:<?= $status === 'approved' ? '#15803d' : ($status === 'rejected' ? '#b91c1c' : '#b45309') ?>;">
+                            <span style="font-weight:700;color:<?= $status === 'approved' ? '#15803d' : ($status === 'cancelled' ? '#6b7280' : ($status === 'rejected' ? '#b91c1c' : '#b45309')) ?>;">
                                 <?= e($statusLabels[$status] ?? $status) ?>
                             </span>
                         </td>
-                        <?php if (in_array('rejected', array_column($history, 'status'), true)): ?>
-                            <td style="max-width:24ch;"><?= $status === 'rejected' ? e((string) ($row['admin_note'] ?? '')) : '' ?></td>
+                        <?php if ($hasNotedRow): ?>
+                            <td style="max-width:24ch;"><?= in_array($status, ['rejected', 'cancelled'], true) ? e((string) ($row['admin_note'] ?? '')) : '' ?></td>
                         <?php endif; ?>
                     </tr>
                 <?php endforeach; ?>
