@@ -41,6 +41,19 @@ final class GatewayController
             $logs = array_reverse(array_slice($lines, -100));
         }
 
+        // A manual sync's outcome ("⟳ Sync coin lists now" on the card) and
+        // why the automatic best-effort sync failed — shown instead of leaving
+        // the admin guessing between documented defaults and live data.
+        $bpSyncKind = $request->query('bp_sync', '') === 'ok' ? 'ok' : ($request->query('bp_sync') !== null ? 'fail' : null);
+        $bpCoins = $this->blockpayneCoins($this->gateways->findBySlug('blockpayne'));
+        $bpIssues = null;
+        if ($bpCoins !== null && (($bpCoins['fallback'] ?? false) || ($bpCoins['stale'] ?? false))) {
+            // The render just attempted a live sync and produced fallback or
+            // a stale mix — surface exactly what BlockPayne (or the network)
+            // said, per endpoint.
+            $bpIssues = BlockPayneGateway::lastSyncErrors();
+        }
+
         return $this->render('billing.gateways-index', [
             'gateways' => $this->gateways->all(),
             'baseUrl' => rtrim((string) $this->config->env('APP_URL', ''), '/'),
@@ -50,7 +63,9 @@ final class GatewayController
             // what BlockPayne actually accepts right now — nothing is
             // hardcoded. Best-effort: a sync failure renders the card with
             // the documented defaults and a clear "not synced" note.
-            'blockpayneCoins' => $this->blockpayneCoins($this->gateways->findBySlug('blockpayne')),
+            'blockpayneCoins' => $bpCoins,
+            'blockpayneSyncIssues' => $bpIssues,
+            'blockpayneSyncFlash' => $bpSyncKind !== null ? ['kind' => $bpSyncKind, 'message' => (string) $request->query('bp_msg', '')] : null,
         ]);
     }
 
@@ -77,6 +92,60 @@ final class GatewayController
         } catch (\Throwable) {
             return null;
         }
+    }
+
+    /**
+     * "⟳ Sync coin lists now" on the BlockPayne card: forces a fresh sync of
+     * both rails and reports the outcome in a banner — on failure, the
+     * EXACT reason per endpoint (HTTP status, the API's own error text, or
+     * the transport error), so a misconfigured key, a blocked connection or
+     * an empty wallet list is a fact on screen rather than a hardcoded
+     * looking fallback.
+     */
+    public function sync(Request $request, array $params): Response
+    {
+        if ($denied = $this->requirePermission()) {
+            return $denied;
+        }
+
+        if ((string) ($params['slug'] ?? '') !== 'blockpayne') {
+            return Response::redirect('/admin/gateways');
+        }
+
+        $gateway = $this->gateways->findBySlug('blockpayne');
+        $config = $gateway !== null ? (json_decode((string) ($gateway['config'] ?? '{}'), true) ?: []) : [];
+
+        if (trim((string) ($config['api_key'] ?? '')) === '') {
+            return Response::redirect('/admin/gateways?bp_sync=fail&bp_msg=' . urlencode('Save your BlockPayne API key first, then sync.'));
+        }
+
+        try {
+            $module = $this->modules->get(GatewayModule::class, 'blockpayne');
+            $coins = $module instanceof BlockPayneGateway ? $module->activeCoins($config, true) : null;
+        } catch (\Throwable) {
+            $coins = null;
+        }
+
+        if ($coins !== null && !($coins['fallback'] ?? false) && !($coins['stale'] ?? false)) {
+            $railNote = ($coins['custodial_enabled'] ?? null) === false ? ' (processed rail NOT enabled for your account)' : '';
+            $msg = 'Live coins synced — direct: ' . implode(', ', $coins['direct'])
+                . ' · processed: ' . implode(', ', $coins['custodial']) . $railNote;
+
+            return Response::redirect('/admin/gateways?bp_sync=ok&bp_msg=' . urlencode($msg));
+        }
+
+        $parts = [];
+        foreach (BlockPayneGateway::lastSyncErrors() as $endpoint => $error) {
+            if ($error !== null) {
+                $parts[] = ucfirst((string) $endpoint) . ' rail: ' . $error;
+            }
+        }
+
+        $msg = $parts !== []
+            ? implode(' · ', $parts)
+            : 'Sync failed — BlockPayne returned no usable coin lists. Check your API key and that your account has wallets connected.';
+
+        return Response::redirect('/admin/gateways?bp_sync=fail&bp_msg=' . urlencode($msg));
     }
 
     public function toggle(Request $request, array $params): Response
@@ -159,6 +228,12 @@ final class GatewayController
             'UPDATE payment_gateways SET config = ?, updated_at = ? WHERE slug = ?',
             [json_encode($config), (new DateTimeImmutable())->format('Y-m-d H:i:s'), $slug]
         );
+
+        // A freshly saved BlockPayne key (or rail change) must sync NOW, not
+        // ten minutes from now when the old cache expires.
+        if ($slug === 'blockpayne') {
+            BlockPayneGateway::resetCoinsCache();
+        }
 
         return Response::redirect('/admin/gateways');
     }

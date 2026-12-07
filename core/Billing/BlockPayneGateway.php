@@ -64,6 +64,23 @@ final class BlockPayneGateway implements GatewayModule
     private const FALLBACK_DIRECT_COINS = ['BTC', 'BCH', 'LTC', 'ETH', 'USDT-TRC20', 'USDT-ERC20'];
     private const FALLBACK_CUSTODIAL_COINS = ['BTC', 'USDT-TRC20'];
 
+    /**
+     * Why the last sync attempt's endpoints failed to produce a usable coin
+     * list — an HTTP status, the API's own error text, or a transport
+     * (cURL/DNS/TLS) message. Null means that endpoint answered with a
+     * usable list. Surfaced on the gateway card and by the "Sync now"
+     * action so a failing sync is never a mystery.
+     *
+     * @var array{balance: ?string, provider: ?string}
+     */
+    private static array $lastSyncErrors = ['balance' => null, 'provider' => null];
+
+    /** @return array{balance: ?string, provider: ?string} */
+    public static function lastSyncErrors(): array
+    {
+        return self::$lastSyncErrors;
+    }
+
     /** Per-process memo so a request that touches the lists twice (card render
      * + a capture) reads the cache file once. */
     private static ?array $coinsMemo = null;
@@ -382,13 +399,21 @@ final class BlockPayneGateway implements GatewayModule
         $direct = [];
         $custodial = [];
         $custodialEnabled = null;
+        self::$lastSyncErrors = ['balance' => null, 'provider' => null];
 
         try {
-            $balanceBody = (string) ($this->http->request('GET', self::BASE_URL . '/balance', $this->headers($apiKey))['body'] ?? '');
+            $balanceRes = $this->http->request('GET', self::BASE_URL . '/balance', $this->headers($apiKey));
+            $balanceStatus = (int) ($balanceRes['status'] ?? 0);
+            $balanceBody = (string) ($balanceRes['body'] ?? '');
             $balance = json_decode($balanceBody, true);
             $direct = self::normalizeCoinList($balance['active_wallets'] ?? null);
+            self::$lastSyncErrors['balance'] = $direct === []
+                ? self::describeMiss('direct', $balanceStatus, is_array($balance) ? $balance : null, $balanceBody)
+                : null;
 
-            $providerBody = (string) ($this->http->request('GET', self::BASE_URL . '/provider', $this->headers($apiKey))['body'] ?? '');
+            $providerRes = $this->http->request('GET', self::BASE_URL . '/provider', $this->headers($apiKey));
+            $providerStatus = (int) ($providerRes['status'] ?? 0);
+            $providerBody = (string) ($providerRes['body'] ?? '');
             $provider = json_decode($providerBody, true);
             // The provider payload's exact shape may evolve (coins under
             // several possible keys, at the top or nested); the normaliser
@@ -396,10 +421,17 @@ final class BlockPayneGateway implements GatewayModule
             // list, and the enabled flag under any enabled/active/is_enabled
             // key at the top level or one level deep.
             $custodial = self::normalizeCoinList(self::firstCoinListIn($provider));
+            self::$lastSyncErrors['provider'] = $custodial === []
+                ? self::describeMiss('processed', $providerStatus, is_array($provider) ? $provider : null, $providerBody)
+                : null;
             $custodialEnabled = self::providerEnabled($provider);
-        } catch (\Throwable) {
+        } catch (\Throwable $e) {
             // Network/API failure: fall through to the cache-or-fallback
-            // handling below rather than breaking the page or the checkout.
+            // handling below rather than breaking the page or the checkout —
+            // but SAY what happened instead of silently falling back.
+            $transport = 'Connection failed: ' . mb_substr($e->getMessage(), 0, 200);
+            self::$lastSyncErrors['balance'] = self::$lastSyncErrors['balance'] ?? $transport;
+            self::$lastSyncErrors['provider'] = self::$lastSyncErrors['provider'] ?? $transport;
         }
 
         if ($direct === [] && $custodial === [] && $cached !== null) {
@@ -507,6 +539,48 @@ final class BlockPayneGateway implements GatewayModule
     public static function resetCoinsCache(): void
     {
         self::$coinsMemo = null;
+        self::$lastSyncErrors = ['balance' => null, 'provider' => null];
+    }
+
+    /**
+     * One human line describing why an endpoint did not yield a coin list:
+     * the HTTP status plus, when the API explained itself ({"error": …}),
+     * its words — an invalid key, an unapproved account, no wallets
+     * connected. A 200 without a usable payload says so explicitly.
+     *
+     * @param array<string, mixed>|null $decoded
+     */
+    private static function describeMiss(string $endpoint, int $status, ?array $decoded, string $raw): string
+    {
+        $apiError = '';
+        if (is_array($decoded)) {
+            foreach (['error', 'message'] as $key) {
+                $value = $decoded[$key] ?? null;
+                if (is_string($value) && trim($value) !== '') {
+                    $apiError = trim($value);
+                    break;
+                }
+            }
+        }
+
+        if ($apiError === '' && $status !== 200) {
+            $stripped = trim(strip_tags($raw));
+            if ($stripped !== '' && !str_starts_with(ltrim($stripped), '{')) {
+                $apiError = mb_substr($stripped, 0, 120);
+            }
+        }
+
+        $suffix = $apiError !== '' ? ' — ' . mb_substr($apiError, 0, 160) : '';
+
+        if ($status === 0) {
+            return 'no response (connection failed)';
+        }
+
+        if ($status >= 400) {
+            return "HTTP {$status}{$suffix}";
+        }
+
+        return "HTTP {$status} but no usable coin list for the {$endpoint} rail{$suffix}";
     }
 
     /** @return array{direct: array<int, string>, custodial: array<int, string>, custodial_enabled: ?bool, fetched_at: int, stale: bool, fallback: bool}|null */
