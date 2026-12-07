@@ -72,14 +72,69 @@ final class BlockPayneGateway implements GatewayModule
      * usable list. Surfaced on the gateway card and by the "Sync now"
      * action so a failing sync is never a mystery.
      *
-     * @var array{balance: ?string, provider: ?string}
+     * @var array{currencies: ?string, balance: ?string, provider: ?string}
      */
-    private static array $lastSyncErrors = ['balance' => null, 'provider' => null];
+    private static array $lastSyncErrors = ['currencies' => null, 'balance' => null, 'provider' => null];
 
-    /** @return array{balance: ?string, provider: ?string} */
+    /** @return array{currencies: ?string, balance: ?string, provider: ?string} */
     public static function lastSyncErrors(): array
     {
         return self::$lastSyncErrors;
+    }
+
+    /**
+     * The currencies[] array of GET /currencies as a coin-symbol list.
+     *
+     * @param bool $custodialOnly true → only entries flagged
+     *   custodial_supported (the processed rail's eligible coins);
+     *   false → every entry still is_active (the direct rail's coins).
+     * @param array<string, mixed> $decoded
+     * @return array<int, string>
+     */
+    private static function coinsFromCurrenciesArray(array $decoded, bool $custodialOnly): array
+    {
+        $list = $decoded['currencies'] ?? null;
+
+        if (!is_array($list) || $list === [] || !array_is_list($list)) {
+            return [];
+        }
+
+        $out = [];
+        foreach ($list as $entry) {
+            if (!is_array($entry)) {
+                continue;
+            }
+
+            $symbol = '';
+            foreach (['symbol', 'coin', 'code', 'currency', 'name', 'id'] as $key) {
+                if (isset($entry[$key]) && is_string($entry[$key]) && $entry[$key] !== '') {
+                    $symbol = $entry[$key];
+                    break;
+                }
+            }
+
+            if ($symbol === '') {
+                continue;
+            }
+
+            if ($custodialOnly) {
+                $supported = $entry['custodial_supported'] ?? null;
+                if ($supported === true || $supported === 1 || $supported === '1') {
+                    $out[] = $symbol;
+                }
+                continue;
+            }
+
+            // is_active absent (legacy row) counts as active; an explicit
+            // false is the coin being switched off.
+            if (($entry['is_active'] ?? true) === false) {
+                continue;
+            }
+
+            $out[] = $symbol;
+        }
+
+        return self::cleanSymbols($out);
     }
 
     /** Per-process memo so a request that touches the lists twice (card render
@@ -400,51 +455,110 @@ final class BlockPayneGateway implements GatewayModule
         $direct = [];
         $custodial = [];
         $custodialEnabled = null;
-        self::$lastSyncErrors = ['balance' => null, 'provider' => null];
+        $custodialAuthoritative = false;
+        self::$lastSyncErrors = ['currencies' => null, 'balance' => null, 'provider' => null];
 
+        // ── Call 1: GET /currencies — THE canonical accepted-coins endpoint ──
+        // Documented 2026-12 (aliases /coins, /accepted-currencies): returns
+        // the merchant's ACTIVE coins (accepted_coins — the direct rail's
+        // connected wallets) plus a currencies[] array carrying per-coin
+        // is_active and custodial_supported (the processed rail's eligible
+        // coins). One call, both rails, no hardcoding.
         try {
-            $balanceRes = $this->http->request('GET', self::BASE_URL . '/balance', $this->headers($apiKey));
-            $balanceStatus = (int) ($balanceRes['status'] ?? 0);
-            $balanceBody = (string) ($balanceRes['body'] ?? '');
-            $balance = json_decode($balanceBody, true);
-            // The documented key first (top level), then the same tolerant walk
-            // the provider rail uses — the payload may be wrapped ("data": …)
-            // and shape changes must not read as "no wallets".
-            $direct = self::normalizeCoinList($balance['active_wallets'] ?? null);
-            if ($direct === []) {
-                $direct = self::normalizeCoinList(self::firstCoinListIn($balance));
-            }
-            self::$lastSyncErrors['balance'] = $direct === []
-                ? self::describeMiss('direct', $balanceStatus, is_array($balance) ? $balance : null, $balanceBody)
-                : null;
-            if (self::$lastSyncErrors['balance'] !== null) {
-                $this->logSyncMiss('balance', $balanceStatus, $balanceBody, (string) self::$lastSyncErrors['balance']);
+            $curRes = $this->http->request('GET', self::BASE_URL . '/currencies', $this->headers($apiKey));
+            $curStatus = (int) ($curRes['status'] ?? 0);
+            $curBody = (string) ($curRes['body'] ?? '');
+            $cur = json_decode($curBody, true);
+
+            if (is_array($cur)) {
+                $direct = self::normalizeCoinList($cur['accepted_coins'] ?? null);
+                if ($direct === []) {
+                    // No accepted_coins shortcut — derive the direct rail from
+                    // the currencies[] entries themselves (is_active off → skip).
+                    $direct = self::coinsFromCurrenciesArray($cur, false);
+                }
+                if ($direct === []) {
+                    // Last resort: the same tolerant walk used everywhere — a
+                    // legacy/wrapped payload must not read as "no wallets".
+                    $direct = self::normalizeCoinList(self::firstCoinListIn($cur));
+                }
+                $custodial = self::coinsFromCurrenciesArray($cur, true);
+                // A non-empty currencies[] array makes the custodial result
+                // AUTHORITATIVE: entries exist, none flagged custodial_supported
+                // → the processed rail genuinely has no eligible coins here.
+                $curList = $cur['currencies'] ?? null;
+                $custodialAuthoritative = is_array($curList) && $curList !== [] && array_is_list($curList);
             }
 
+            self::$lastSyncErrors['currencies'] = ($direct === [] && $custodial === [])
+                ? self::describeMiss('accepted coins', $curStatus, is_array($cur) ? $cur : null, $curBody)
+                : null;
+            if (self::$lastSyncErrors['currencies'] !== null) {
+                $this->logSyncMiss('currencies', $curStatus, $curBody, (string) self::$lastSyncErrors['currencies']);
+            }
+        } catch (\Throwable $e) {
+            self::$lastSyncErrors['currencies'] = 'Connection failed: ' . mb_substr($e->getMessage(), 0, 200);
+        }
+
+        // ── Call 2: GET /provider — processed-rail availability ─────────────
+        // Still the authority for whether the processed rail is ENABLED for
+        // this account (pilot allowlist), and the legacy fallback source for
+        // the custodial coin list when /currencies carried no
+        // custodial_supported data.
+        try {
             $providerRes = $this->http->request('GET', self::BASE_URL . '/provider', $this->headers($apiKey));
             $providerStatus = (int) ($providerRes['status'] ?? 0);
             $providerBody = (string) ($providerRes['body'] ?? '');
             $provider = json_decode($providerBody, true);
-            // The provider payload's exact shape may evolve (coins under
-            // several possible keys, at the top or nested); the normaliser
-            // walks the whole document looking for the first coin-shaped
-            // list, and the enabled flag under any enabled/active/is_enabled
-            // key at the top level or one level deep.
-            $custodial = self::normalizeCoinList(self::firstCoinListIn($provider));
-            self::$lastSyncErrors['provider'] = $custodial === []
+            $custodialEnabled = self::providerEnabled($provider);
+
+            if ($custodial === [] && is_array($provider)) {
+                $custodial = self::normalizeCoinList(self::firstCoinListIn($provider));
+            }
+
+            // An empty provider payload is only a MISS when it was the last
+            // hope for custodial coins; when /currencies already resolved
+            // them (or the whole sync), a stub provider for a non-pilot
+            // account is normal, not an error.
+            self::$lastSyncErrors['provider'] = ($custodial === [] && $direct === [])
                 ? self::describeMiss('processed', $providerStatus, is_array($provider) ? $provider : null, $providerBody)
                 : null;
             if (self::$lastSyncErrors['provider'] !== null) {
                 $this->logSyncMiss('provider', $providerStatus, $providerBody, (string) self::$lastSyncErrors['provider']);
             }
-            $custodialEnabled = self::providerEnabled($provider);
         } catch (\Throwable $e) {
-            // Network/API failure: fall through to the cache-or-fallback
-            // handling below rather than breaking the page or the checkout —
-            // but SAY what happened instead of silently falling back.
-            $transport = 'Connection failed: ' . mb_substr($e->getMessage(), 0, 200);
-            self::$lastSyncErrors['balance'] = self::$lastSyncErrors['balance'] ?? $transport;
-            self::$lastSyncErrors['provider'] = self::$lastSyncErrors['provider'] ?? $transport;
+            if ($custodial === [] && $direct === []) {
+                self::$lastSyncErrors['provider'] = 'Connection failed: ' . mb_substr($e->getMessage(), 0, 200);
+            }
+            // Otherwise the enabled flag is simply unavailable (null) — the
+            // card omits the enabled/disabled note instead of crying wolf.
+        }
+
+        // ── Call 3 (only when /currencies missed the direct rail): GET /balance
+        // Legacy direct source for older deployments; reached only when the
+        // canonical endpoint produced nothing for the direct rail.
+        if ($direct === []) {
+            try {
+                $balanceRes = $this->http->request('GET', self::BASE_URL . '/balance', $this->headers($apiKey));
+                $balanceStatus = (int) ($balanceRes['status'] ?? 0);
+                $balanceBody = (string) ($balanceRes['body'] ?? '');
+                $balance = json_decode($balanceBody, true);
+                // The documented key first (top level), then the same tolerant
+                // walk — the payload may be wrapped ("data": …) and shape
+                // changes must not read as "no wallets".
+                $direct = self::normalizeCoinList($balance['active_wallets'] ?? null);
+                if ($direct === []) {
+                    $direct = self::normalizeCoinList(self::firstCoinListIn($balance));
+                }
+                self::$lastSyncErrors['balance'] = $direct === []
+                    ? self::describeMiss('direct', $balanceStatus, is_array($balance) ? $balance : null, $balanceBody)
+                    : null;
+                if (self::$lastSyncErrors['balance'] !== null) {
+                    $this->logSyncMiss('balance', $balanceStatus, $balanceBody, (string) self::$lastSyncErrors['balance']);
+                }
+            } catch (\Throwable $e) {
+                self::$lastSyncErrors['balance'] = 'Connection failed: ' . mb_substr($e->getMessage(), 0, 200);
+            }
         }
 
         if ($direct === [] && $custodial === [] && $cached !== null) {
@@ -470,13 +584,17 @@ final class BlockPayneGateway implements GatewayModule
         // Partial success: one endpoint answering must never blank the other
         // rail — keep the last synced list for the failing rail (or the
         // documented default when there is none) and mark the mix stale so
-        // the admin card says so.
+        // the admin card says so. EXCEPTION: when /currencies itself carried
+        // currencies[] entries and NONE is custodial_supported, the empty
+        // processed-rail list is the account's REAL answer (the pilot is off
+        // / no custodial-eligible coins) — substituting fallback coins there
+        // would invent coins the merchant never enabled.
         if ($direct === []) {
             $direct = $cached['direct'] ?? self::FALLBACK_DIRECT_COINS;
             $partiallyStale = true;
         }
 
-        if ($custodial === []) {
+        if ($custodial === [] && $custodialAuthoritative === false) {
             $custodial = $cached['custodial'] ?? self::FALLBACK_CUSTODIAL_COINS;
             $partiallyStale = true;
         }
@@ -552,7 +670,7 @@ final class BlockPayneGateway implements GatewayModule
     public static function resetCoinsCache(): void
     {
         self::$coinsMemo = null;
-        self::$lastSyncErrors = ['balance' => null, 'provider' => null];
+        self::$lastSyncErrors = ['currencies' => null, 'balance' => null, 'provider' => null];
     }
 
     /**
@@ -599,7 +717,7 @@ final class BlockPayneGateway implements GatewayModule
         // unknown (needs a look at the raw response, which logSyncMiss
         // writes to the gateway execution log shown on this page).
         if (is_array($decoded)) {
-            $listKeys = ['active_wallets', 'supported_coins', 'active_coins', 'coins', 'currencies', 'supported_currencies', 'wallets'];
+            $listKeys = ['accepted_coins', 'active_wallets', 'supported_coins', 'active_coins', 'coins', 'currencies', 'supported_currencies', 'wallets'];
             foreach ([$decoded, ...array_values(array_filter($decoded, 'is_array'))] as $level) {
                 foreach ($listKeys as $key) {
                     if (isset($level[$key]) && is_array($level[$key]) && $level[$key] === []) {

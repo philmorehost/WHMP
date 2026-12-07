@@ -135,9 +135,10 @@ final class GatewayController
         }
 
         $parts = [];
+        $syncLabels = ['currencies' => 'Accepted coins (currencies endpoint)', 'balance' => 'Balance (direct rail)', 'provider' => 'Provider (processed rail)'];
         foreach (BlockPayneGateway::lastSyncErrors() as $endpoint => $error) {
             if ($error !== null) {
-                $parts[] = ucfirst((string) $endpoint) . ' rail: ' . $error;
+                $parts[] = ($syncLabels[(string) $endpoint] ?? ucfirst((string) $endpoint)) . ': ' . $error;
             }
         }
 
