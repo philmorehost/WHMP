@@ -550,6 +550,7 @@ $totalPages = max(1, (int) ceil($results['total'] / $results['perPage']));
                         <?= $view->partial('partials.table-header-sort', ['key' => 'total', 'label' => 'Total', 'align' => 'right', 'action' => '/admin/invoices', 'filters' => $filters ?? [], 'preserve' => ['status' => $statusFilter ?? ''], 'sort' => $sort ?? null]) ?>
                         <?= $view->partial('partials.table-header-sort', ['key' => 'due_date', 'label' => 'Due Date', 'action' => '/admin/invoices', 'filters' => $filters ?? [], 'preserve' => ['status' => $statusFilter ?? ''], 'sort' => $sort ?? null]) ?>
                         <?= $view->partial('partials.table-header-sort', ['key' => 'status', 'label' => 'Status', 'action' => '/admin/invoices', 'filters' => $filters ?? [], 'preserve' => ['status' => $statusFilter ?? ''], 'sort' => $sort ?? null]) ?>
+                        <th style="width:110px;">Paid via</th>
                         <th style="width: 80px;"></th>
                     </tr>
                     <?= $view->partial('partials.table-filter-row', [

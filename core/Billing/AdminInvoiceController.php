@@ -100,6 +100,7 @@ final class AdminInvoiceController
                     'cancelled' => 'Cancelled',
                 ]],
                 ['filterable' => false],
+                ['filterable' => false],
             ],
             'currencyStats' => $currencyStats,
             'cancelledCount' => $request->query('cancelled') !== null ? max(0, (int) $request->query('cancelled')) : null,

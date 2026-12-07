@@ -244,7 +244,10 @@ final class InvoiceRepository
         // rows, so the amount is displayed as stored, never re-converted.
         $data = $this->db->select(
             <<<SQL
-            SELECT i.*, c.email AS client_email, c.first_name, c.last_name, curr.code AS currency_code, curr.symbol AS currency_symbol
+            SELECT i.*, c.email AS client_email, c.first_name, c.last_name, curr.code AS currency_code, curr.symbol AS currency_symbol,
+                   (SELECT GROUP_CONCAT(DISTINCT t.gateway_slug ORDER BY t.gateway_slug SEPARATOR ', ')
+                    FROM transactions t
+                    WHERE t.invoice_id = i.id AND t.status = 'completed') AS paid_via
             FROM invoices i
             JOIN clients c ON c.id = i.client_id
             LEFT JOIN currencies curr ON curr.id = COALESCE(i.currency_id, c.currency_id, (SELECT id FROM currencies WHERE is_default = 1 LIMIT 1))
