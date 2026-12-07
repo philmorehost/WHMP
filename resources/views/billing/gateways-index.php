@@ -58,13 +58,23 @@ $enabledGateways = array_values(array_filter($gateways, static fn (array $g): bo
     color: #fff;
     margin: 0;
 }
+.admin-gw-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 480px), 1fr));
+    gap: 20px;
+    align-items: stretch;
+    margin-bottom: 28px;
+}
 .admin-gw-card {
     background: var(--cv-bg-surface);
     border: 1px solid var(--cv-border-default);
     border-radius: 12px;
     box-shadow: 0 1px 3px rgba(0,0,0,0.06);
-    margin-bottom: 20px;
+    margin-bottom: 0;
     overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
 }
 .admin-gw-card__header {
     display: flex;
@@ -80,11 +90,24 @@ $enabledGateways = array_values(array_filter($gateways, static fn (array $g): bo
     color: var(--cv-text-primary);
     margin: 0;
 }
-.admin-gw-card__actions {
+.admin-gw-status {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 8px;
     flex-wrap: wrap;
+}
+.admin-gw-card__footer {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-top: auto;
+    padding: 14px 24px;
+    background: var(--cv-bg-surface-sunken);
+    border-top: 1px solid var(--cv-border-default);
+}
+.admin-gw-card__footer form {
+    margin: 0;
 }
 .admin-gw-badge {
     display: inline-block;
@@ -212,6 +235,10 @@ $enabledGateways = array_values(array_filter($gateways, static fn (array $g): bo
     background: #10b981;
     box-shadow: 0 0 0 3px rgba(16,185,129,.25);
 }
+.admin-gw-hero__warning {
+    color: #f87171;
+    font-weight: 600;
+}
 .admin-gw-btn {
     background: var(--cv-bg-surface-sunken);
     border: 1px solid var(--cv-border-default);
@@ -231,7 +258,102 @@ $enabledGateways = array_values(array_filter($gateways, static fn (array $g): bo
     border-color: var(--cv-color-brand-500);
 }
 .admin-gw-card__body {
-    padding: 24px;
+    padding: 20px 24px;
+    flex: 1 1 auto;
+}
+.admin-gw-mono {
+    font-family: 'Monaco', 'Courier New', monospace;
+}
+.admin-gw-check {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.admin-gw-check + .admin-gw-check {
+    margin-top: 8px;
+}
+.admin-gw-formactions {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    align-items: center;
+}
+.admin-gw-syncrow {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-top: 12px;
+}
+.admin-gw-syncnote {
+    color: var(--cv-text-secondary);
+    font-size: var(--cv-text-xs);
+}
+.admin-gw-note {
+    color: var(--cv-text-secondary);
+    font-size: var(--cv-text-xs);
+    margin-top: var(--cv-space-2);
+}
+.admin-gw-warn {
+    color: #b45309;
+    font-size: var(--cv-text-xs);
+    margin-top: var(--cv-space-2);
+}
+.admin-gw-coins {
+    color: var(--cv-text-secondary);
+    font-size: var(--cv-text-xs);
+    margin-top: var(--cv-space-2);
+    border: 1px solid var(--cv-border-default);
+    border-radius: 8px;
+    padding: 10px 12px;
+    background: var(--cv-bg-surface-sunken);
+}
+.admin-gw-coins__title {
+    color: var(--cv-text-primary);
+}
+.admin-gw-coins__row {
+    margin-top: 6px;
+}
+.admin-gw-coins__label {
+    color: var(--cv-text-primary);
+    font-weight: 600;
+}
+.admin-gw-coins__stale {
+    color: #b45309;
+}
+.admin-gw-coins__meta {
+    margin-top: 6px;
+}
+.admin-gw-issues {
+    color: #b91c1c;
+    font-size: var(--cv-text-xs);
+    margin-top: 6px;
+}
+.admin-gw-card--logs {
+    margin-top: 32px;
+}
+.admin-gw-logs-sub {
+    font-size: .8rem;
+    color: var(--cv-text-secondary);
+}
+.admin-gw-empty {
+    color: var(--cv-text-secondary);
+    margin: 0;
+    font-size: .85rem;
+}
+.admin-gw-console {
+    background: #0f172a;
+    color: #38bdf8;
+    font-family: monospace;
+    font-size: .8rem;
+    padding: 16px;
+    border-radius: 8px;
+    max-height: 400px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    line-height: 1.5;
 }
 .admin-gw-field {
     margin-bottom: 16px;
@@ -246,6 +368,7 @@ $enabledGateways = array_values(array_filter($gateways, static fn (array $g): bo
     margin-bottom: 6px;
 }
 .admin-gw-field input,
+.admin-gw-field select,
 .admin-gw-field textarea {
     width: 100%;
     padding: 8px 12px;
@@ -324,6 +447,16 @@ $enabledGateways = array_values(array_filter($gateways, static fn (array $g): bo
         flex-direction: column;
         align-items: flex-start;
     }
+    .admin-gw-card__body {
+        padding: 18px 16px;
+    }
+    .admin-gw-card__footer {
+        padding: 12px 16px;
+    }
+    .admin-gw-card__footer .admin-gw-btn {
+        flex: 1 1 auto;
+        justify-content: center;
+    }
 }
 </style>
 
@@ -341,7 +474,7 @@ $enabledGateways = array_values(array_filter($gateways, static fn (array $g): bo
                 <span class="admin-gw-chip"><span class="admin-gw-chip__dot"></span><?= e($enabledGateway['name']) ?></span>
             <?php endforeach; ?>
             <?php if ($enabledGateways === []): ?>
-                <span style="color:#f87171;font-weight:600;">⚠ No gateway is enabled — clients cannot pay until you switch one on below.</span>
+                <span class="admin-gw-hero__warning">⚠ No gateway is enabled — clients cannot pay until you switch one on below.</span>
             <?php endif; ?>
         </div>
     </div>
@@ -354,6 +487,7 @@ $enabledGateways = array_values(array_filter($gateways, static fn (array $g): bo
     </div>
 <?php endif; ?>
 
+<div class="admin-gw-grid">
 <?php foreach ($gateways as $gateway): ?>
     <?php
     $config = json_decode((string) ($gateway['config'] ?? '{}'), true) ?: [];
@@ -369,7 +503,7 @@ $enabledGateways = array_values(array_filter($gateways, static fn (array $g): bo
                 </div>
                 <span class="admin-gw-slug"><?= e($gateway['slug']) ?></span>
             </div>
-            <div class="admin-gw-card__actions">
+            <div class="admin-gw-status">
                 <?php if ($gateway['is_enabled']): ?>
                     <span class="admin-gw-badge admin-gw-badge--enabled"><span class="admin-gw-dot admin-gw-dot--on"></span>Enabled</span>
                 <?php else: ?>
@@ -380,12 +514,6 @@ $enabledGateways = array_values(array_filter($gateways, static fn (array $g): bo
                       title="<?= $resellerEnabled ? 'Available to reseller customers' : 'Hidden from reseller customers — still available on the main site' ?>">
                     Resellers: <?= $resellerEnabled ? 'On' : 'Off' ?>
                 </span>
-                <form method="post" action="/admin/gateways/<?= e($gateway['slug']) ?>/toggle" style="margin:0;"><?= csrf_field() ?>
-                    <button class="admin-gw-btn <?= $gateway['is_enabled'] ? '' : 'admin-gw-btn--primary' ?>" type="submit"><?= $gateway['is_enabled'] ? '🔌 Disable' : '✓ Enable' ?></button>
-                </form>
-                <form method="post" action="/admin/gateways/<?= e($gateway['slug']) ?>/toggle-reseller" style="margin:0;"><?= csrf_field() ?>
-                    <button class="admin-gw-btn" type="submit"><?= $resellerEnabled ? '🏪 Disable for Resellers' : '🏪 Enable for Resellers' ?></button>
-                </form>
             </div>
         </div>
         <div class="admin-gw-card__body">
@@ -445,50 +573,50 @@ $enabledGateways = array_values(array_filter($gateways, static fn (array $g): bo
                 — Add in your Flutterwave dashboard with the same secret hash.
             </div>
         <?php elseif ($gateway['slug'] === 'payhub'): ?>
-            <form method="post" action="/admin/gateways/payhub/config" style="margin-top:var(--cv-space-3);"><?= csrf_field() ?>
+            <form method="post" action="/admin/gateways/payhub/config"><?= csrf_field() ?>
                 <div class="admin-gw-field">
-                    <label style="">Secret Key</label>
-                    <input style="width:100%; padding:8px 12px; border:1px solid var(--cv-border-default); border-radius:6px; background:var(--cv-bg-surface); color:var(--cv-text-primary); font-size:.9rem;" type="password" name="secret_key" placeholder="<?= !empty($config['secret_key']) ? '••••••••  (leave blank to keep)' : 'sk_live_...' ?>">
+                    <label>Secret Key</label>
+                    <input type="password" name="secret_key" placeholder="<?= !empty($config['secret_key']) ? '••••••••  (leave blank to keep)' : 'sk_live_...' ?>">
                 </div>
                 <div class="admin-gw-field">
-                    <label style="">Public Key</label>
-                    <input style="width:100%; padding:8px 12px; border:1px solid var(--cv-border-default); border-radius:6px; background:var(--cv-bg-surface); color:var(--cv-text-primary); font-size:.9rem;" name="public_key" value="<?= e((string) ($config['public_key'] ?? '')) ?>" placeholder="pk_live_...">
+                    <label>Public Key</label>
+                    <input name="public_key" value="<?= e((string) ($config['public_key'] ?? '')) ?>" placeholder="pk_live_...">
                 </div>
                 <div class="admin-gw-field">
-                    <label style="">Webhook Secret Hash</label>
-                    <input style="width:100%; padding:8px 12px; border:1px solid var(--cv-border-default); border-radius:6px; background:var(--cv-bg-surface); color:var(--cv-text-primary); font-size:.9rem;" type="password" name="secret_hash" placeholder="<?= !empty($config['secret_hash']) ? '••••••••  (leave blank to keep)' : 'Webhook signature key' ?>">
+                    <label>Webhook Secret Hash</label>
+                    <input type="password" name="secret_hash" placeholder="<?= !empty($config['secret_hash']) ? '••••••••  (leave blank to keep)' : 'Webhook signature key' ?>">
                 </div>
                 <div class="admin-gw-field">
-                    <label style="">Gateway Currency (e.g. NGN, USD, EUR)</label>
-                    <input style="width:100%; padding:8px 12px; border:1px solid var(--cv-border-default); border-radius:6px; background:var(--cv-bg-surface); color:var(--cv-text-primary); font-size:.9rem;" name="gateway_currency" value="<?= e((string) ($config['gateway_currency'] ?? 'NGN')) ?>" placeholder="NGN">
+                    <label>Gateway Currency (e.g. NGN, USD, EUR)</label>
+                    <input name="gateway_currency" value="<?= e((string) ($config['gateway_currency'] ?? 'NGN')) ?>" placeholder="NGN">
                 </div>
                 <button class="admin-gw-btn-save" type="submit">Save Payhub Config</button>
             </form>
-            <p style="color:var(--cv-text-secondary);font-size:var(--cv-text-xs);margin-top:var(--cv-space-2);display:flex;align-items:center;gap:var(--cv-space-2);">
-                Webhook URL: <code id="webhook-payhub"><?= e($webhookUrl('payhub')) ?></code>
-                <button type="button" class="cv-btn cv-btn--secondary" style="padding:2px var(--cv-space-2);font-size:var(--cv-text-xs);" data-copy-target="#webhook-payhub">Copy</button>
+            <div class="admin-gw-hint">
+                <strong>Webhook URL:</strong> <span class="admin-gw-code" id="webhook-payhub"><?= e($webhookUrl('payhub')) ?></span>
+                <button type="button" class="admin-gw-copy-btn" data-copy-target="#webhook-payhub">📋 Copy</button>
                 — add this in your Payhub dashboard.
-            </p>
+            </div>
         <?php elseif ($gateway['slug'] === 'blockpayne'): ?>
-            <form method="post" action="/admin/gateways/blockpayne/config" style="margin-top:var(--cv-space-3);"><?= csrf_field() ?>
+            <form method="post" action="/admin/gateways/blockpayne/config"><?= csrf_field() ?>
                 <div class="admin-gw-field">
-                    <label style="">API Key (bp_live_…)</label>
-                    <input style="width:100%; padding:8px 12px; border:1px solid var(--cv-border-default); border-radius:6px; background:var(--cv-bg-surface); color:var(--cv-text-primary); font-size:.9rem;" type="password" name="api_key" placeholder="<?= !empty($config['api_key']) ? '••••••••  (leave blank to keep)' : 'bp_live_…' ?>">
+                    <label>API Key (bp_live_…)</label>
+                    <input type="password" name="api_key" placeholder="<?= !empty($config['api_key']) ? '••••••••  (leave blank to keep)' : 'bp_live_…' ?>">
                 </div>
                 <div class="admin-gw-field">
-                    <label style="">Webhook Secret</label>
-                    <input style="width:100%; padding:8px 12px; border:1px solid var(--cv-border-default); border-radius:6px; background:var(--cv-bg-surface); color:var(--cv-text-primary); font-size:.9rem;" type="password" name="webhook_secret" placeholder="<?= !empty($config['webhook_secret']) ? '••••••••  (leave blank to keep)' : 'Webhook signing secret' ?>">
+                    <label>Webhook Secret</label>
+                    <input type="password" name="webhook_secret" placeholder="<?= !empty($config['webhook_secret']) ? '••••••••  (leave blank to keep)' : 'Webhook signing secret' ?>">
                 </div>
                 <div class="admin-gw-field">
-                    <label style="">Checkout Rail</label>
-                    <select style="width:100%; padding:8px 12px; border:1px solid var(--cv-border-default); border-radius:6px; background:var(--cv-bg-surface); color:var(--cv-text-primary); font-size:.9rem;" name="checkout_mode">
+                    <label>Checkout Rail</label>
+                    <select name="checkout_mode">
                         <option value="direct" <?= ($config['checkout_mode'] ?? 'direct') === 'direct' ? 'selected' : '' ?>>Direct to your wallet (non-custodial, 1.00%)</option>
                         <option value="nowpayments" <?= ($config['checkout_mode'] ?? '') === 'nowpayments' ? 'selected' : '' ?>>Processed — custodial, pilot (0.50%, BTC / USDT-TRC20 only)</option>
                     </select>
                 </div>
                 <div class="admin-gw-field">
-                    <label style="">Preferred processed-rail coin (list auto-synced from BlockPayne — you get an error-free fallback if your preferred coin is dropped)</label>
-                    <select style="width:100%; padding:8px 12px; border:1px solid var(--cv-border-default); border-radius:6px; background:var(--cv-bg-surface); color:var(--cv-text-primary); font-size:.9rem;" name="nowpayments_coin">
+                    <label>Preferred processed-rail coin (list auto-synced from BlockPayne — you get an error-free fallback if your preferred coin is dropped)</label>
+                    <select name="nowpayments_coin">
                         <?php
                         // The coin lists come from the LIVE BlockPayne API
                         // (GET /balance + GET /provider, cached ~10 min) —
@@ -507,54 +635,56 @@ $enabledGateways = array_values(array_filter($gateways, static fn (array $g): bo
                     </select>
                 </div>
                 <div class="admin-gw-field">
-                    <label style="">Gateway Currency (USD, NGN, EUR, GBP)</label>
-                    <input style="width:100%; padding:8px 12px; border:1px solid var(--cv-border-default); border-radius:6px; background:var(--cv-bg-surface); color:var(--cv-text-primary); font-size:.9rem;" name="gateway_currency" value="<?= e((string) ($config['gateway_currency'] ?? 'USD')) ?>" placeholder="USD">
+                    <label>Gateway Currency (USD, NGN, EUR, GBP)</label>
+                    <input name="gateway_currency" value="<?= e((string) ($config['gateway_currency'] ?? 'USD')) ?>" placeholder="USD">
                 </div>
-                <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+                <div class="admin-gw-formactions">
                     <button class="admin-gw-btn-save" type="submit">Save BlockPayne Config</button>
                 </div>
             </form>
-            <form method="post" action="/admin/gateways/blockpayne/sync" style="margin:10px 0 0;"><?= csrf_field() ?>
-                <button class="admin-gw-btn" type="submit">⟳ Sync coin lists now</button>
-                <span style="color:var(--cv-text-secondary);font-size:var(--cv-text-xs);margin-left:8px;">Pulls both rails' live accepted coins from BlockPayne immediately and tells you exactly why a sync fails (bad key, blocked connection, no wallets connected).</span>
-            </form>
-            <p style="color:var(--cv-text-secondary);font-size:var(--cv-text-xs);margin-top:var(--cv-space-2);display:flex;align-items:center;gap:var(--cv-space-2);">
-                Webhook URL: <code id="webhook-blockpayne"><?= e($webhookUrl('blockpayne')) ?></code>
-                <button type="button" class="cv-btn cv-btn--secondary" style="padding:2px var(--cv-space-2);font-size:var(--cv-text-xs);" data-copy-target="#webhook-blockpayne">Copy</button>
+            <div class="admin-gw-syncrow">
+                <form method="post" action="/admin/gateways/blockpayne/sync"><?= csrf_field() ?>
+                    <button class="admin-gw-btn" type="submit">⟳ Sync coin lists now</button>
+                </form>
+                <span class="admin-gw-syncnote">Pulls both rails' live accepted coins from BlockPayne immediately and tells you exactly why a sync fails (bad key, blocked connection, no wallets connected).</span>
+            </div>
+            <div class="admin-gw-hint">
+                <strong>Webhook URL:</strong> <span class="admin-gw-code" id="webhook-blockpayne"><?= e($webhookUrl('blockpayne')) ?></span>
+                <button type="button" class="admin-gw-copy-btn" data-copy-target="#webhook-blockpayne">📋 Copy</button>
                 — add this in your BlockPayne dashboard (events invoice.confirmed).
-            </p>
+            </div>
             <?php if (is_array($bpCoins) && ($bpCoins['fallback'] ?? false) !== true): ?>
-                <div style="color:var(--cv-text-secondary);font-size:var(--cv-text-xs);margin-top:var(--cv-space-2);border:1px solid var(--cv-border-default);border-radius:8px;padding:10px 12px;background:var(--cv-bg-surface-sunken);">
-                    <strong>Active coins — auto-synced from BlockPayne</strong>
+                <div class="admin-gw-coins">
+                    <strong class="admin-gw-coins__title">Active coins — auto-synced from BlockPayne</strong>
                     <?php if (($bpCoins['stale'] ?? false) === true): ?>
-                        <span style="color:#b45309;">(partly from last good sync — refresh failed this time)</span>
+                        <span class="admin-gw-coins__stale">(partly from last good sync — refresh failed this time)</span>
                     <?php endif; ?>
-                    <div style="margin-top:6px;">
-                        <span style="color:var(--cv-text-primary);font-weight:600;">Direct (non-custodial):</span>
+                    <div class="admin-gw-coins__row">
+                        <span class="admin-gw-coins__label">Direct (non-custodial):</span>
                         <?= e(implode(', ', $directCoins)) ?>
                         — buyers pick any of these in the checkout (kept current automatically).
                     </div>
-                    <div style="margin-top:4px;">
-                        <span style="color:var(--cv-text-primary);font-weight:600;">Processed (custodial):</span>
+                    <div class="admin-gw-coins__row">
+                        <span class="admin-gw-coins__label">Processed (custodial):</span>
                         <?= e(implode(', ', $custodialCoins)) ?>
                         <?php if (($bpCoins['custodial_enabled'] ?? null) === false): ?>
-                            <span style="color:#b45309;">— rail currently NOT enabled for your account (pilot)</span>
+                            <span class="admin-gw-coins__stale">— rail currently NOT enabled for your account (pilot)</span>
                         <?php elseif (($bpCoins['custodial_enabled'] ?? null) === true): ?>
                             — rail enabled for your account
                         <?php endif; ?>
                     </div>
-                    <div style="margin-top:6px;color:var(--cv-text-secondary);">
+                    <div class="admin-gw-coins__meta">
                         Synced <?= !empty($bpCoins['fetched_at']) ? e(date('Y-m-d H:i', (int) $bpCoins['fetched_at'])) : '—' ?> · auto-refreshes about every 10 minutes.
                     </div>
                 </div>
             <?php else: ?>
-                <div style="color:#b45309;font-size:var(--cv-text-xs);margin-top:var(--cv-space-2);">
+                <div class="admin-gw-warn">
                     Coin lists not synced yet — click “⟳ Sync coin lists now” (or reload this page) to pull the live accepted coins from BlockPayne. (Showing documented defaults until then.)
                 </div>
                 <?php $bpIssues = $blockpayneSyncIssues ?? null; ?>
                 <?php if (is_array($bpIssues) && array_filter($bpIssues)): ?>
                     <?php $bpIssueLabels = ['currencies' => 'Accepted coins (currencies endpoint)', 'balance' => 'Balance (direct rail)', 'provider' => 'Provider (processed rail)']; ?>
-                    <div style="color:#b91c1c;font-size:var(--cv-text-xs);margin-top:6px;">
+                    <div class="admin-gw-issues">
                         <?php foreach ($bpIssues as $bpEndpoint => $bpIssue): ?>
                             <?php if ($bpIssue === null) { continue; } ?>
                             <div>• <?= e((string) ($bpIssueLabels[(string) $bpEndpoint] ?? ucfirst((string) $bpEndpoint))) ?>: <?= e((string) $bpIssue) ?></div>
@@ -562,88 +692,98 @@ $enabledGateways = array_values(array_filter($gateways, static fn (array $g): bo
                     </div>
                 <?php endif; ?>
             <?php endif; ?>
-            <p style="color:var(--cv-text-secondary);font-size:var(--cv-text-xs);margin-top:var(--cv-space-2);">
+            <p class="admin-gw-note">
                 The “Processed (custodial)” rail is settled by BlockPayne's processed provider and is pilot-gated on their side —
                 if it is not yet enabled for your account, invoice creation fails with a clear error; switch the rail back to
                 “Direct to your wallet” to keep accepting crypto while the processed rail is off.
             </p>
         <?php elseif ($gateway['slug'] === 'paypal'): ?>
-            <form method="post" action="/admin/gateways/paypal/config" style="margin-top:var(--cv-space-3);"><?= csrf_field() ?>
+            <form method="post" action="/admin/gateways/paypal/config"><?= csrf_field() ?>
                 <div class="admin-gw-field">
-                    <label style="">Client ID</label>
-                    <input style="width:100%; padding:8px 12px; border:1px solid var(--cv-border-default); border-radius:6px; background:var(--cv-bg-surface); color:var(--cv-text-primary); font-size:.9rem;" name="client_id" value="<?= e((string) ($config['client_id'] ?? '')) ?>" placeholder="AeA1QIZX...">
+                    <label>Client ID</label>
+                    <input name="client_id" value="<?= e((string) ($config['client_id'] ?? '')) ?>" placeholder="AeA1QIZX...">
                 </div>
                 <div class="admin-gw-field">
-                    <label style="">Client Secret</label>
-                    <input style="width:100%; padding:8px 12px; border:1px solid var(--cv-border-default); border-radius:6px; background:var(--cv-bg-surface); color:var(--cv-text-primary); font-size:.9rem;" type="password" name="client_secret" placeholder="<?= !empty($config['client_secret']) ? '••••••••  (leave blank to keep)' : 'EOFHW...' ?>">
+                    <label>Client Secret</label>
+                    <input type="password" name="client_secret" placeholder="<?= !empty($config['client_secret']) ? '••••••••  (leave blank to keep)' : 'EOFHW...' ?>">
                 </div>
                 <div class="admin-gw-field">
-                    <label style="">Webhook ID (from your PayPal app's Webhooks page)</label>
-                    <input style="width:100%; padding:8px 12px; border:1px solid var(--cv-border-default); border-radius:6px; background:var(--cv-bg-surface); color:var(--cv-text-primary); font-size:.9rem;" name="webhook_id" value="<?= e((string) ($config['webhook_id'] ?? '')) ?>" placeholder="8PT597110X687430LKGECATA">
+                    <label>Webhook ID (from your PayPal app's Webhooks page)</label>
+                    <input name="webhook_id" value="<?= e((string) ($config['webhook_id'] ?? '')) ?>" placeholder="8PT597110X687430LKGECATA">
                 </div>
                 <div class="admin-gw-field">
-                    <label style="display:flex;align-items:center;gap:var(--cv-space-2);font-weight:600;cursor:pointer;">
+                    <label class="admin-gw-check">
                         <input type="checkbox" name="sandbox" value="1" <?= !empty($config['sandbox']) ? 'checked' : '' ?>>
                         Use PayPal Sandbox (testing)
                     </label>
                 </div>
                 <div class="admin-gw-field">
-                    <label style="">Gateway Currency (e.g. USD, EUR, GBP)</label>
-                    <input style="width:100%; padding:8px 12px; border:1px solid var(--cv-border-default); border-radius:6px; background:var(--cv-bg-surface); color:var(--cv-text-primary); font-size:.9rem;" name="gateway_currency" value="<?= e((string) ($config['gateway_currency'] ?? 'USD')) ?>" placeholder="USD">
+                    <label>Gateway Currency (e.g. USD, EUR, GBP)</label>
+                    <input name="gateway_currency" value="<?= e((string) ($config['gateway_currency'] ?? 'USD')) ?>" placeholder="USD">
                 </div>
                 <button class="admin-gw-btn-save" type="submit">Save PayPal Config</button>
             </form>
-            <p style="color:var(--cv-text-secondary);font-size:var(--cv-text-xs);margin-top:var(--cv-space-2);display:flex;align-items:center;gap:var(--cv-space-2);">
-                Webhook URL: <code id="webhook-paypal"><?= e($webhookUrl('paypal')) ?></code>
-                <button type="button" class="cv-btn cv-btn--secondary" style="padding:2px var(--cv-space-2);font-size:var(--cv-text-xs);" data-copy-target="#webhook-paypal">Copy</button>
+            <div class="admin-gw-hint">
+                <strong>Webhook URL:</strong> <span class="admin-gw-code" id="webhook-paypal"><?= e($webhookUrl('paypal')) ?></span>
+                <button type="button" class="admin-gw-copy-btn" data-copy-target="#webhook-paypal">📋 Copy</button>
                 — add this in your PayPal app's Webhooks page, subscribed to PAYMENT.CAPTURE.COMPLETED and CHECKOUT.ORDER.APPROVED.
-            </p>
+            </div>
         <?php elseif ($gateway['slug'] === 'crypto_manual'): ?>
-            <form method="post" action="/admin/gateways/crypto_manual/config" style="margin-top:var(--cv-space-3);"><?= csrf_field() ?>
+            <form method="post" action="/admin/gateways/crypto_manual/config"><?= csrf_field() ?>
                 <div class="admin-gw-field">
-                    <label style="">USDT (TRC-20) Wallet Address</label>
-                    <input style="width:100%; padding:8px 12px; border:1px solid var(--cv-border-default); border-radius:6px; background:var(--cv-bg-surface); color:var(--cv-text-primary); font-size:.9rem; font-family:monospace;" name="wallet_address" value="<?= e((string) ($config['wallet_address'] ?? '')) ?>" placeholder="TXYourTRC20WalletAddress33chars">
+                    <label>USDT (TRC-20) Wallet Address</label>
+                    <input class="admin-gw-mono" name="wallet_address" value="<?= e((string) ($config['wallet_address'] ?? '')) ?>" placeholder="TXYourTRC20WalletAddress33chars">
                     <p style="color:var(--cv-text-secondary);font-size:var(--cv-text-xs);margin-top:4px;">Clients send USDT on the TRON network here and upload proof; you approve under Billing → Crypto Payments. Double-check the network — a wrong address loses the funds.</p>
                 </div>
                 <div class="admin-gw-field">
-                    <label style="">Payment Instructions Shown to Clients</label>
-                    <textarea style="width:100%; padding:8px 12px; border:1px solid var(--cv-border-default); border-radius:6px; background:var(--cv-bg-surface); color:var(--cv-text-primary); font-size:.9rem;" name="instructions" rows="3" placeholder="e.g. Transfers confirm in 1–2 minutes; include the invoice number as memo."><?= e((string) ($config['instructions'] ?? '')) ?></textarea>
+                    <label>Payment Instructions Shown to Clients</label>
+                    <textarea name="instructions" rows="3" placeholder="e.g. Transfers confirm in 1–2 minutes; include the invoice number as memo."><?= e((string) ($config['instructions'] ?? '')) ?></textarea>
                 </div>
                 <div class="admin-gw-field">
-                    <label style="display:flex;align-items:center;gap:var(--cv-space-2);font-weight:600;cursor:pointer;">
+                    <label class="admin-gw-check">
                         <input type="checkbox" name="enable_for_clients" value="1" <?= (int) ($config['enable_for_clients'] ?? 1) === 1 ? 'checked' : '' ?>>
                         Available to platform clients
                     </label>
-                    <label style="display:flex;align-items:center;gap:var(--cv-space-2);font-weight:600;cursor:pointer;margin-top:6px;">
+                    <label class="admin-gw-check">
                         <input type="checkbox" name="enable_for_resellers" value="1" <?= (int) ($config['enable_for_resellers'] ?? 1) === 1 ? 'checked' : '' ?>>
                         Available to resellers (paying their own invoices)
                     </label>
                     <p style="color:var(--cv-text-secondary);font-size:var(--cv-text-xs);margin-top:4px;">Resellers' own storefront customers follow the "Reseller customers" toggle on this card and start disabled — they keep paying through your normal gateways.</p>
                 </div>
                 <div class="admin-gw-field">
-                    <label style="">Quote Currency (USD = default for crypto)</label>
-                    <input style="width:100%; padding:8px 12px; border:1px solid var(--cv-border-default); border-radius:6px; background:var(--cv-bg-surface); color:var(--cv-text-primary); font-size:.9rem;" name="gateway_currency" value="<?= e((string) ($config['gateway_currency'] ?? 'USD')) ?>" placeholder="USD">
+                    <label>Quote Currency (USD = default for crypto)</label>
+                    <input name="gateway_currency" value="<?= e((string) ($config['gateway_currency'] ?? 'USD')) ?>" placeholder="USD">
                 </div>
                 <button class="admin-gw-btn-save" type="submit">Save Crypto Config</button>
             </form>
-            <p style="color:var(--cv-text-secondary);font-size:var(--cv-text-xs);margin-top:var(--cv-space-2);">
+            <p class="admin-gw-note">
                 No API or webhook — payments are approved by hand on <a href="/admin/crypto-payments">Crypto Payments</a>.
             </p>
         <?php endif; ?>
+        </div>
+        <div class="admin-gw-card__footer">
+            <form method="post" action="/admin/gateways/<?= e($gateway['slug']) ?>/toggle"><?= csrf_field() ?>
+                <button class="admin-gw-btn <?= $gateway['is_enabled'] ? '' : 'admin-gw-btn--primary' ?>" type="submit"><?= $gateway['is_enabled'] ? '🔌 Disable' : '✓ Enable' ?></button>
+            </form>
+            <form method="post" action="/admin/gateways/<?= e($gateway['slug']) ?>/toggle-reseller"><?= csrf_field() ?>
+                <button class="admin-gw-btn" type="submit"><?= $resellerEnabled ? '🏪 Disable for Resellers' : '🏪 Enable for Resellers' ?></button>
+            </form>
+        </div>
     </div>
 <?php endforeach; ?>
+</div>
 
 <!-- Gateway Execution Logs Card -->
-<div class="admin-gw-card" style="margin-top: 32px;">
+<div class="admin-gw-card admin-gw-card--logs">
     <div class="admin-gw-card__header">
         <h3 class="admin-gw-card__title">📜 Live Payment Gateway Execution Logs</h3>
-        <span style="font-size: .8rem; color: var(--cv-text-secondary);">Recorded automatically whenever a client clicks any payment button</span>
+        <span class="admin-gw-logs-sub">Recorded automatically whenever a client clicks any payment button</span>
     </div>
-    <div style="padding: 20px 24px;">
+    <div class="admin-gw-card__body">
         <?php if (empty($gatewayLogs)): ?>
-            <p style="color: var(--cv-text-secondary); margin: 0; font-size: .85rem;">No payment gateway execution logs recorded yet. Logs will automatically appear here when clients click any payment button on invoices.</p>
+            <p class="admin-gw-empty">No payment gateway execution logs recorded yet. Logs will automatically appear here when clients click any payment button on invoices.</p>
         <?php else: ?>
-            <div style="background: #0f172a; color: #38bdf8; font-family: monospace; font-size: .8rem; padding: 16px; border-radius: 8px; max-height: 400px; overflow-y: auto; white-space: pre-wrap; line-height: 1.5;">
+            <div class="admin-gw-console">
                 <?php foreach ($gatewayLogs as $logEntry): ?>
                     <?= e($logEntry) . "\n" ?>
                 <?php endforeach; ?>
