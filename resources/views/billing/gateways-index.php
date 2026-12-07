@@ -553,10 +553,11 @@ $enabledGateways = array_values(array_filter($gateways, static fn (array $g): bo
                 </div>
                 <?php $bpIssues = $blockpayneSyncIssues ?? null; ?>
                 <?php if (is_array($bpIssues) && array_filter($bpIssues)): ?>
+                    <?php $bpIssueLabels = ['currencies' => 'Accepted coins (currencies endpoint)', 'balance' => 'Balance (direct rail)', 'provider' => 'Provider (processed rail)']; ?>
                     <div style="color:#b91c1c;font-size:var(--cv-text-xs);margin-top:6px;">
                         <?php foreach ($bpIssues as $bpEndpoint => $bpIssue): ?>
                             <?php if ($bpIssue === null) { continue; } ?>
-                            <div>• <?= e(ucfirst((string) $bpEndpoint)) ?> rail: <?= e((string) $bpIssue) ?></div>
+                            <div>• <?= e((string) ($bpIssueLabels[(string) $bpEndpoint] ?? ucfirst((string) $bpEndpoint))) ?>: <?= e((string) $bpIssue) ?></div>
                         <?php endforeach; ?>
                     </div>
                 <?php endif; ?>
