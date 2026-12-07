@@ -55,6 +55,7 @@ $router->post('/admin/crypto-payments/{id}/reject', [\CodeVault\Billing\AdminCry
 $router->get('/admin/invoices/create', [AdminInvoiceController::class, 'createForm']);
 $router->post('/admin/invoices/create', [AdminInvoiceController::class, 'store']);
 $router->post('/admin/invoices/bulk-cancel', [AdminInvoiceController::class, 'bulkCancel']);
+$router->post('/admin/invoices/bulk-mark-paid', [AdminInvoiceController::class, 'bulkMarkPaid']);
 $router->get('/admin/recurring-invoices', [RecurringInvoiceController::class, 'index']);
 $router->post('/admin/recurring-invoices/{id}/status', [RecurringInvoiceController::class, 'setStatus']);
 $router->post('/admin/invoices/mark-zero-paid', [AdminInvoiceController::class, 'markZeroValuePaid']);

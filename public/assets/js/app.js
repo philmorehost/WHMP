@@ -533,7 +533,10 @@
 
     document.addEventListener('submit', function (event) {
         var form = event.target;
-        var message = form.getAttribute('data-confirm');
+        // The clicked button's own message wins over the form's default — so
+        // one bulk form can drive cancel / remind / mark-paid with the right
+        // confirmation for each (falls back to the form's attribute).
+        var message = (event.submitter && event.submitter.getAttribute('data-confirm')) || form.getAttribute('data-confirm');
         if (message && !window.confirm(message)) {
             event.preventDefault();
         }
@@ -3687,16 +3690,44 @@
         var adminSearch = document.getElementById('invoice-live-search');
         var adminBase = '/admin/invoices';
 
+        // Per-row "Mark paid" quick action: the buttons in the rows reference
+        // hidden per-invoice POST forms via the form attribute (HTML forbids
+        // nesting a form inside the bulk form that wraps the table), so the
+        // forms are injected into <body> — re-created after every live swap,
+        // exactly like the client listing's cancel buttons.
+        function adminInjectedMarkPaidForms(root) {
+            var token = document.querySelector('input[name="_token"]');
+            (root || adminTable).querySelectorAll('button[form^="markpaid-form-"]').forEach(function (btn) {
+                var id = parseInt((btn.getAttribute('form') || '').replace('markpaid-form-', ''), 10);
+                if (isNaN(id) || document.getElementById('markpaid-form-' + id)) { return; }
+                var form = document.createElement('form');
+                form.id = 'markpaid-form-' + id;
+                form.method = 'post';
+                form.action = '/admin/invoices/' + id + '/mark-paid?back=list';
+                form.setAttribute('data-confirm', 'Mark Invoice #INV-' + id + ' as paid? This records the outstanding balance as a manual payment.');
+                form.style.display = 'none';
+                if (token) {
+                    var hidden = document.createElement('input');
+                    hidden.type = 'hidden';
+                    hidden.name = '_token';
+                    hidden.value = token.value;
+                    form.appendChild(hidden);
+                }
+                document.body.appendChild(form);
+            });
+        }
+
         function adminSwap(data) {
             var tbody = adminTable.querySelector('tbody');
             if (!tbody) { return; }
             if (String(data.html || '').trim() === '') {
-                tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:28px; color:var(--cv-text-secondary);">No invoices match your search.</td></tr>';
+                tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:28px; color:var(--cv-text-secondary);">No invoices match your search.</td></tr>';
             } else {
                 tbody.innerHTML = data.html;
             }
             if (adminPagination) { adminPagination.innerHTML = data.pagination || ''; }
             refreshCounts(data.counts);
+            adminInjectedMarkPaidForms(tbody);
 
             // A swapped-in selection starts clean: nothing checked, bulk
             // buttons hidden (their delegated listeners take over from here).
@@ -3721,6 +3752,10 @@
         }
 
         if (adminTable && adminSearch && document.getElementById('invoice-status-tabs')) {
+            // Rows present at mount get their hidden mark-paid forms before
+            // the user can click anything.
+            adminInjectedMarkPaidForms(adminTable);
+
             // Prefetch every tab now so first clicks are instant.
             tabs().forEach(function (tab) {
                 var status = tab.getAttribute('data-tab-status') || '';

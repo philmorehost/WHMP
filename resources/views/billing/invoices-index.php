@@ -444,6 +444,15 @@ $totalPages = max(1, (int) ceil($results['total'] / $results['perPage']));
     </div>
 <?php endif; ?>
 
+<?php if (($markedPaidCount ?? null) !== null): ?>
+    <div class="cv-alert cv-alert--success" style="margin-bottom:var(--cv-space-3);">
+        <?= (int) $markedPaidCount ?> invoice(s) marked paid.
+        <?php if ((int) ($paidSkippedCount ?? 0) > 0): ?>
+            <?= (int) $paidSkippedCount ?> skipped because they were no longer unpaid.
+        <?php endif; ?>
+    </div>
+<?php endif; ?>
+
 <!-- Status Filter Tabs — live: app.js prefetches every tab's fragment from
      /admin/invoices/data on load and swaps the rows instantly on click (no
      page reload, 0-second tab switches). Counts are refreshed from the same
@@ -538,6 +547,10 @@ $totalPages = max(1, (int) ceil($results['total'] / $results['perPage']));
                     formaction="/admin/invoices/bulk-remind"
                     data-confirm="Email a payment reminder to the client for each selected invoice?"
                     style="display:none;margin-right:8px;">✉️ Send Reminders</button>
+            <button type="submit" class="cv-btn" data-bulk-delete-for="[data-invoice-checkbox]"
+                    formaction="/admin/invoices/bulk-mark-paid"
+                    data-confirm="Mark the selected invoice(s) paid? This records each invoice's outstanding balance as a manual payment."
+                    style="display:none;margin-right:8px;background:#15803d;color:#fff;">✓ Mark Selected Paid</button>
             <button type="submit" class="cv-btn cv-btn--danger" data-bulk-delete-for="[data-invoice-checkbox]" style="display:none;">Cancel Selected</button>
         </div>
         <div class="admin-table-wrapper">
