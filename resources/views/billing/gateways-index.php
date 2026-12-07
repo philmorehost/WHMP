@@ -347,6 +347,13 @@ $enabledGateways = array_values(array_filter($gateways, static fn (array $g): bo
     </div>
 </div>
 
+<?php $bpSyncFlash = $blockpayneSyncFlash ?? null; ?>
+<?php if (is_array($bpSyncFlash)): ?>
+    <div class="cv-alert <?= ($bpSyncFlash['kind'] ?? '') === 'ok' ? 'cv-alert--success' : 'cv-field-error' ?>" style="margin-bottom:var(--cv-space-4);">
+        <?= ($bpSyncFlash['kind'] ?? '') === 'ok' ? '✓ ' : '✕ ' ?><?= e((string) ($bpSyncFlash['message'] ?? '')) ?>
+    </div>
+<?php endif; ?>
+
 <?php foreach ($gateways as $gateway): ?>
     <?php
     $config = json_decode((string) ($gateway['config'] ?? '{}'), true) ?: [];
@@ -503,7 +510,13 @@ $enabledGateways = array_values(array_filter($gateways, static fn (array $g): bo
                     <label style="">Gateway Currency (USD, NGN, EUR, GBP)</label>
                     <input style="width:100%; padding:8px 12px; border:1px solid var(--cv-border-default); border-radius:6px; background:var(--cv-bg-surface); color:var(--cv-text-primary); font-size:.9rem;" name="gateway_currency" value="<?= e((string) ($config['gateway_currency'] ?? 'USD')) ?>" placeholder="USD">
                 </div>
-                <button class="admin-gw-btn-save" type="submit">Save BlockPayne Config</button>
+                <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+                    <button class="admin-gw-btn-save" type="submit">Save BlockPayne Config</button>
+                </div>
+            </form>
+            <form method="post" action="/admin/gateways/blockpayne/sync" style="margin:10px 0 0;"><?= csrf_field() ?>
+                <button class="admin-gw-btn" type="submit">⟳ Sync coin lists now</button>
+                <span style="color:var(--cv-text-secondary);font-size:var(--cv-text-xs);margin-left:8px;">Pulls both rails' live accepted coins from BlockPayne immediately and tells you exactly why a sync fails (bad key, blocked connection, no wallets connected).</span>
             </form>
             <p style="color:var(--cv-text-secondary);font-size:var(--cv-text-xs);margin-top:var(--cv-space-2);display:flex;align-items:center;gap:var(--cv-space-2);">
                 Webhook URL: <code id="webhook-blockpayne"><?= e($webhookUrl('blockpayne')) ?></code>
@@ -536,8 +549,17 @@ $enabledGateways = array_values(array_filter($gateways, static fn (array $g): bo
                 </div>
             <?php else: ?>
                 <div style="color:#b45309;font-size:var(--cv-text-xs);margin-top:var(--cv-space-2);">
-                    Coin lists not synced yet — save your API key and reload this page to pull the live accepted coins from BlockPayne. (Showing documented defaults until then.)
+                    Coin lists not synced yet — click “⟳ Sync coin lists now” (or reload this page) to pull the live accepted coins from BlockPayne. (Showing documented defaults until then.)
                 </div>
+                <?php $bpIssues = $blockpayneSyncIssues ?? null; ?>
+                <?php if (is_array($bpIssues) && array_filter($bpIssues)): ?>
+                    <div style="color:#b91c1c;font-size:var(--cv-text-xs);margin-top:6px;">
+                        <?php foreach ($bpIssues as $bpEndpoint => $bpIssue): ?>
+                            <?php if ($bpIssue === null) { continue; } ?>
+                            <div>• <?= e(ucfirst((string) $bpEndpoint)) ?> rail: <?= e((string) $bpIssue) ?></div>
+                        <?php endforeach; ?>
+                    </div>
+                <?php endif; ?>
             <?php endif; ?>
             <p style="color:var(--cv-text-secondary);font-size:var(--cv-text-xs);margin-top:var(--cv-space-2);">
                 The “Processed (custodial)” rail is settled by BlockPayne's processed provider and is pilot-gated on their side —
