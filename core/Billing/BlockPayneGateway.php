@@ -6,6 +6,7 @@ namespace CodeVault\Billing;
 
 use CodeVault\Modules\GatewayModule;
 use CodeVault\Provisioning\HttpClient;
+use DateTimeImmutable;
 
 /**
  * BlockPayne cryptocurrency payment gateway (blockpayne.payhub.com.ng) —
@@ -406,10 +407,19 @@ final class BlockPayneGateway implements GatewayModule
             $balanceStatus = (int) ($balanceRes['status'] ?? 0);
             $balanceBody = (string) ($balanceRes['body'] ?? '');
             $balance = json_decode($balanceBody, true);
+            // The documented key first (top level), then the same tolerant walk
+            // the provider rail uses — the payload may be wrapped ("data": …)
+            // and shape changes must not read as "no wallets".
             $direct = self::normalizeCoinList($balance['active_wallets'] ?? null);
+            if ($direct === []) {
+                $direct = self::normalizeCoinList(self::firstCoinListIn($balance));
+            }
             self::$lastSyncErrors['balance'] = $direct === []
                 ? self::describeMiss('direct', $balanceStatus, is_array($balance) ? $balance : null, $balanceBody)
                 : null;
+            if (self::$lastSyncErrors['balance'] !== null) {
+                $this->logSyncMiss('balance', $balanceStatus, $balanceBody, (string) self::$lastSyncErrors['balance']);
+            }
 
             $providerRes = $this->http->request('GET', self::BASE_URL . '/provider', $this->headers($apiKey));
             $providerStatus = (int) ($providerRes['status'] ?? 0);
@@ -424,6 +434,9 @@ final class BlockPayneGateway implements GatewayModule
             self::$lastSyncErrors['provider'] = $custodial === []
                 ? self::describeMiss('processed', $providerStatus, is_array($provider) ? $provider : null, $providerBody)
                 : null;
+            if (self::$lastSyncErrors['provider'] !== null) {
+                $this->logSyncMiss('provider', $providerStatus, $providerBody, (string) self::$lastSyncErrors['provider']);
+            }
             $custodialEnabled = self::providerEnabled($provider);
         } catch (\Throwable $e) {
             // Network/API failure: fall through to the cache-or-fallback
@@ -580,7 +593,63 @@ final class BlockPayneGateway implements GatewayModule
             return "HTTP {$status}{$suffix}";
         }
 
+        // HTTP 200 with no usable coin list. Distinguish the two cases that
+        // look identical to a blank fallback: the coin list EXISTS but is
+        // EMPTY (account not set up — actionable), or the payload shape is
+        // unknown (needs a look at the raw response, which logSyncMiss
+        // writes to the gateway execution log shown on this page).
+        if (is_array($decoded)) {
+            $listKeys = ['active_wallets', 'supported_coins', 'active_coins', 'coins', 'currencies', 'supported_currencies', 'wallets'];
+            foreach ([$decoded, ...array_values(array_filter($decoded, 'is_array'))] as $level) {
+                foreach ($listKeys as $key) {
+                    if (isset($level[$key]) && is_array($level[$key]) && $level[$key] === []) {
+                        return "BlockPayne answered (HTTP 200) but the \"{$key}\" list is EMPTY — no coins are active on your account for the {$endpoint} rail. Connect/enable your wallets (direct rail) or supported coins (processed rail) in the BlockPayne dashboard, then click \"Sync coin lists now\".";
+                    }
+                }
+            }
+
+            $topKeys = implode(', ', array_slice(array_map('strval', array_keys($decoded)), 0, 8));
+            $keyNote = $topKeys !== '' ? " (response keys: {$topKeys})" : '';
+
+            return "BlockPayne answered (HTTP 200) but no coin list was found in the response{$keyNote}{$suffix} — the raw response was written to the gateway execution log below so the payload shape can be checked.";
+        }
+
         return "HTTP {$status} but no usable coin list for the {$endpoint} rail{$suffix}";
+    }
+
+    /**
+     * When a rail answers but yields no coin list, write the raw response
+     * (trimmed) into the same gateway execution log the gateways page shows —
+     * so an unexpected payload shape is diagnosable from the admin panel
+     * without server shell access. Best-effort and size-capped like every
+     * other writer of that file; a logging failure must never break a sync.
+     */
+    private function logSyncMiss(string $endpoint, int $status, string $rawBody, string $reason): void
+    {
+        try {
+            $logDir = dirname(__DIR__, 2) . '/storage/logs';
+            if (!is_dir($logDir)) {
+                @mkdir($logDir, 0775, true);
+            }
+
+            $logFile = $logDir . '/payment_gateways.log';
+            $size = @filesize($logFile);
+            if ($size !== false && $size > 512 * 1024 && ($handle = @fopen($logFile, 'r')) !== false) {
+                @fseek($handle, -384 * 1024, SEEK_END);
+                $tail = (string) stream_get_contents($handle);
+                fclose($handle);
+                $newline = strpos($tail, "\n");
+                @file_put_contents($logFile, $newline !== false ? substr($tail, $newline + 1) : '');
+            }
+
+            $now = (new DateTimeImmutable())->format('Y-m-d H:i:s');
+            $body = mb_substr(trim($rawBody), 0, 600);
+            $line = "[GATEWAY_LOG] [{$now}] Gateway: blockpayne | Invoice: — | Client: — | Status: SYNC | Message: {$endpoint} rail yielded no coins ({$reason}) — response: {$body}\n";
+
+            @file_put_contents($logFile, $line, FILE_APPEND);
+        } catch (\Throwable) {
+            // Diagnostics only — never break the sync or the page.
+        }
     }
 
     /** @return array{direct: array<int, string>, custodial: array<int, string>, custodial_enabled: ?bool, fetched_at: int, stale: bool, fallback: bool}|null */
