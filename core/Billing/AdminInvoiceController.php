@@ -105,6 +105,8 @@ final class AdminInvoiceController
             'currencyStats' => $currencyStats,
             'cancelledCount' => $request->query('cancelled') !== null ? max(0, (int) $request->query('cancelled')) : null,
             'skippedCount' => max(0, (int) $request->query('skipped', 0)),
+            'markedPaidCount' => $request->query('marked_paid') !== null ? max(0, (int) $request->query('marked_paid')) : null,
+            'paidSkippedCount' => max(0, (int) $request->query('paid_skipped', 0)),
             'zeroValueCount' => $this->invoices->countZeroValueUnpaid(),
             'zeroPaidCount' => $request->query('zero_paid') !== null ? max(0, (int) $request->query('zero_paid')) : null,
             'remindedCount' => $request->query('reminded') !== null ? max(0, (int) $request->query('reminded')) : null,
@@ -764,7 +766,56 @@ final class AdminInvoiceController
             $this->activity->log('admin', (int) $this->guard->currentAdmin()['id'], 'invoice.paid', 'invoice', $id, "Marked invoice #{$id} as paid (manual, {$formattedRemaining} remaining balance)", $request->ip());
         }
 
+        // Marked from the LIST (per-row quick action): go back to the list
+        // with a notice instead of landing on the invoice page.
+        if ($request->query('back') === 'list') {
+            return Response::redirect('/admin/invoices?marked_paid=' . ($invoice !== null && $invoice['status'] === 'unpaid' ? 1 : 0) . '&paid_skipped=' . ($invoice !== null && $invoice['status'] === 'unpaid' ? 0 : 1));
+        }
+
         return Response::redirect("/admin/invoices/{$id}");
+    }
+
+    /**
+     * Marks every SELECTED invoice paid straight from the list — the checkbox
+     * rows are unpaid-only, so a selection is exactly the set the admin wants
+     * settled. Same pipeline as markPaid(): the invoice's REMAINING balance is
+     * recorded through PaymentService (a partial payment + wallet credit is
+     * never double-counted), then the invoice is marked paid. Rows that are no
+     * longer unpaid by the time the loop reaches them are skipped and reported.
+     */
+    public function bulkMarkPaid(Request $request): Response
+    {
+        if ($denied = $this->requirePermission()) {
+            return $denied;
+        }
+
+        $ids = array_values(array_unique(array_filter(array_map('intval', (array) $request->input('invoice_ids', [])))));
+        $marked = 0;
+        $skipped = 0;
+
+        foreach ($ids as $id) {
+            if ($id <= 0) {
+                continue;
+            }
+
+            $invoice = $this->invoices->find($id);
+
+            if ($invoice === null || (string) $invoice['status'] !== 'unpaid') {
+                $skipped++;
+                continue;
+            }
+
+            $remaining = round((float) $invoice['total'] - $this->transactions->totalCompletedForInvoice($id), 2);
+
+            if ($remaining > 0) {
+                $this->payments->recordPayment($id, 'manual', $remaining);
+            }
+
+            $this->activity->log('admin', (int) $this->guard->currentAdmin()['id'], 'invoice.bulk_marked_paid', 'invoice', $id, "Marked invoice #{$id} as paid (bulk from the invoices list)", $request->ip());
+            $marked++;
+        }
+
+        return Response::redirect('/admin/invoices?marked_paid=' . $marked . '&paid_skipped=' . $skipped);
     }
 
     public function cancel(Request $request, array $params): Response

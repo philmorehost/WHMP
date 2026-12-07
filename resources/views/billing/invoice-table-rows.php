@@ -75,7 +75,14 @@
             <?php endif; ?>
         </td>
         <td style="text-align: center;">
-            <a href="/admin/invoices/<?= (int) $invoice['id'] ?>" class="admin-btn admin-btn--secondary" style="padding: 6px 12px; font-size: .75rem; margin: 0;">View</a>
+            <div style="display:flex;flex-direction:column;gap:4px;align-items:center;">
+                <a href="/admin/invoices/<?= (int) $invoice['id'] ?>" class="admin-btn admin-btn--secondary" style="padding: 6px 12px; font-size: .75rem; margin: 0;">View</a>
+                <?php if ($invoice['status'] === 'unpaid'): ?>
+                    <?php // Mark paid straight from the list — no need to open the invoice. The hidden POST form (with the CSRF token) is injected by app.js (adminInjectedMarkPaidForms), mirroring the client listing's cancel buttons; rows are swapped live, so the forms are re-injected after every swap. ?>
+                    <button type="submit" form="markpaid-form-<?= (int) $invoice['id'] ?>" class="admin-btn admin-btn--secondary"
+                            style="padding: 6px 12px; font-size: .75rem; margin: 0; background: #15803d; color: #fff; border-color: #15803d;">✓ Mark paid</button>
+                <?php endif; ?>
+            </div>
         </td>
     </tr>
 <?php endforeach; ?>
