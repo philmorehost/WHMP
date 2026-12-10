@@ -29,6 +29,16 @@ final class HookPoints
     public const CLIENT_DELETE = 'ClientDelete';
     public const CLIENT_LOGIN_LOCKED = 'ClientLoginLocked';
 
+    /**
+     * A self-service registration just COMPLETED — the OTP was verified, the
+     * client row exists, and the session is signed in. Fired from
+     * ClientAuthController::finishRegistration() with ['clientId' => …]
+     * (the client's phone, if they gave one, is on the row) so welcome-style
+     * notifications — WhatsApp or otherwise — fire exactly once, after the
+     * account genuinely exists and not on the pending pre-OTP state.
+     */
+    public const CLIENT_REGISTERED = 'ClientRegistered';
+
     // --- Orders / cart ---------------------------------------------------
     public const ORDER_PLACED = 'OrderPlaced';
     public const ORDER_ACCEPTED = 'OrderAccepted';

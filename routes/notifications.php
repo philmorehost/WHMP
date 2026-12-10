@@ -5,8 +5,13 @@ declare(strict_types=1);
 use CodeVault\Notifications\NotificationEndpointController;
 use CodeVault\Notifications\ClientNotificationController;
 use CodeVault\Notifications\ClientNotificationCenterController;
+use CodeVault\Notifications\WhatsApp\WhatsAppAdminController;
 
 /** @var CodeVault\Router $router */
+
+$router->get('/admin/whatsapp', [WhatsAppAdminController::class, 'index']);
+$router->post('/admin/whatsapp', [WhatsAppAdminController::class, 'save']);
+$router->post('/admin/whatsapp/test', [WhatsAppAdminController::class, 'test']);
 
 $router->get('/admin/notification-endpoints', [NotificationEndpointController::class, 'index']);
 $router->post('/admin/notification-endpoints', [NotificationEndpointController::class, 'store']);

@@ -37,6 +37,7 @@ use CodeVault\Billing\CurrencySelection;
 use CodeVault\Localization\LanguageRepository;
 use CodeVault\Notifications\DiscordNotificationModule;
 use CodeVault\Notifications\NotificationDispatcher;
+use CodeVault\Notifications\WhatsApp\WhatsAppNotifier;
 use CodeVault\Localization\LocalizationService;
 use CodeVault\Localization\TranslationOverrideRepository;
 use CodeVault\Billing\CurrencyService;
@@ -1461,6 +1462,39 @@ class Kernel
         });
 
         $this->registerNotificationListeners();
+        $this->registerWhatsAppNotificationListeners();
+    }
+
+    /**
+     * WhatsApp (Twilio) notification fan-out — every supported hook point
+     * goes to WhatsAppNotifier::handleHook(), which applies the master
+     * toggle, per-event toggles and audience toggles itself, so a disabled
+     * module costs nothing beyond a settings read. Belt-and-braces
+     * try/catch: a notification bug must never break a billing action.
+     */
+    private function registerWhatsAppNotificationListeners(): void
+    {
+        $hooks = $this->container->make(HookDispatcher::class);
+
+        $hookPoints = [
+            HookPoints::INVOICE_CREATED,
+            HookPoints::INVOICE_PAID,
+            HookPoints::SERVICE_STATUS_CHANGED,
+            HookPoints::DOMAIN_RENEWED,
+            HookPoints::TICKET_OPEN,
+            HookPoints::TICKET_REPLY,
+            HookPoints::CLIENT_REGISTERED,
+        ];
+
+        foreach ($hookPoints as $hookPoint) {
+            $hooks->register($hookPoint, function (array $payload) use ($hookPoint) {
+                try {
+                    $this->container->make(WhatsAppNotifier::class)->handleHook($hookPoint, $payload);
+                } catch (Throwable) {
+                    // Best-effort: the flow that fired the hook wins.
+                }
+            });
+        }
     }
 
     /**

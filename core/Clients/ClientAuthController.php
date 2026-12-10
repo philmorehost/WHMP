@@ -47,7 +47,11 @@ final class ClientAuthController
         private readonly ?\CodeVault\Reseller\CurrentReseller $currentStore = null,
         // Google sign-in for whichever site is being served. Optional for the same
         // reason; built from settings + the current store when absent.
-        private readonly ?GoogleSignIn $google = null
+        private readonly ?GoogleSignIn $google = null,
+        // Hook fan-out for the CLIENT_REGISTERED fire in finishRegistration().
+        // Optional trailing like the others: hand-built tests keep working,
+        // and the container always supplies it in production.
+        private readonly ?\CodeVault\Hooks\HookDispatcher $hooks = null
     ) {
     }
 
@@ -472,6 +476,14 @@ final class ClientAuthController
         $this->session->remove(self::PENDING_REGISTRATION_SESSION_KEY);
         $this->registrationOtps->invalidate($pending['email']);
         $this->affiliateService->registerReferral($pending['refCode'], (int) $result['client']['id']);
+
+        // The account now exists, is OTP-verified and owned by this session —
+        // the moment welcome-style notifications (WhatsApp welcome/alerts)
+        // should fire. Payload carries the id; listeners load the row.
+        $this->hooks?->fire(\CodeVault\Hooks\HookPoints::CLIENT_REGISTERED, [
+            'clientId' => (int) $result['client']['id'],
+        ]);
+
         $this->guard->login($result['client']);
 
         return $this->afterSignIn();
