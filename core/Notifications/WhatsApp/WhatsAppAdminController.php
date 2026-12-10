@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace CodeVault\Notifications\WhatsApp;
 
+use CodeVault\Ai\AiSettings;
 use CodeVault\Auth\AuthGuard;
+use CodeVault\Notifications\WhatsApp\WhatsAppBroadcast;
 use CodeVault\Request;
 use CodeVault\Response;
 use CodeVault\Staff\PermissionRegistry;
@@ -22,7 +24,9 @@ final class WhatsAppAdminController
         private readonly AuthGuard $guard,
         private readonly View $view,
         private readonly TwilioWhatsAppSettings $settings,
-        private readonly WhatsAppNotifier $notifier
+        private readonly WhatsAppNotifier $notifier,
+        private readonly WhatsAppBroadcast $broadcast,
+        private readonly AiSettings $aiSettings
     ) {
     }
 
@@ -36,6 +40,13 @@ final class WhatsAppAdminController
             'flashSaved' => $request->query('wa_saved') === '1',
             'flashTest' => $request->query('wa_test'),
             'flashMessage' => (string) ($request->query('wa_msg') ?? ''),
+            'flashBroadcast' => $request->query('wa_bcast') === '1',
+            'broadcastAudience' => (string) ($request->query('wa_aud') ?? ''),
+            'broadcastSent' => (int) ($request->query('wa_sent') ?? 0),
+            'broadcastSkipped' => (int) ($request->query('wa_skip') ?? 0),
+            'broadcastFailed' => (int) ($request->query('wa_fail') ?? 0),
+            'audienceCounts' => $this->broadcast->audienceCounts(),
+            'aiReady' => $this->aiSettings->hasKey() && $this->aiSettings->isFeatureEnabled('whatsapp_copilot'),
         ]);
     }
 
@@ -64,6 +75,66 @@ final class WhatsAppAdminController
         }
 
         return Response::redirect('/admin/whatsapp?wa_test=failed&wa_msg=' . urlencode((string) ($result['error'] ?? 'Send failed.')));
+    }
+
+    /**
+     * Admin-initiated mass sends: invoice reminders, pending-order
+     * reminders, or a broadcast to every client with a WhatsApp number.
+     */
+    public function broadcast(Request $request): Response
+    {
+        if ($denied = $this->requirePermission()) {
+            return $denied;
+        }
+
+        $audience = (string) $request->input('audience', '');
+
+        if (!WhatsAppBroadcast::validAudience($audience)) {
+            return Response::redirect('/admin/whatsapp?wa_test=failed&wa_msg=' . urlencode('Pick an audience (invoices, orders or all clients) first.'));
+        }
+
+        if ($audience !== 'all') {
+            $summary = $audience === 'invoices' ? $this->broadcast->sendInvoiceReminders() : $this->broadcast->sendOrderReminders();
+        } else {
+            $message = trim((string) $request->input('message', ''));
+
+            if ($message === '') {
+                return Response::redirect('/admin/whatsapp?wa_test=failed&wa_msg=' . urlencode('Write the broadcast message first (or draft it with AI).'));
+            }
+
+            $summary = $this->broadcast->sendBroadcast($message);
+        }
+
+        return Response::redirect('/admin/whatsapp?wa_bcast=1&wa_aud=' . $audience
+            . '&wa_sent=' . $summary['sent']
+            . '&wa_skip=' . $summary['skipped']
+            . '&wa_fail=' . $summary['failed']
+            . '&wa_msg=' . urlencode($summary['total'] > $summary['sent'] + $summary['skipped'] + $summary['failed']
+                ? 'Batch cap reached — ' . $summary['total'] . ' recipients matched, the rest are one click away (send again).'
+                : 'Recipients: ' . $summary['total'] . '.'));
+    }
+
+    /**
+     * The AI composer (draft / refine) — called from the compose card's
+     * "Draft with AI" button, answered as JSON so the page can drop the
+     * text straight into the message box.
+     */
+    public function aiDraft(Request $request): Response
+    {
+        if (!$this->guard->check()) {
+            return Response::json(['success' => false, 'error' => 'Please log in.'], 401);
+        }
+
+        if (!$this->guard->can(PermissionRegistry::SETTINGS_MANAGE)) {
+            return Response::json(['success' => false, 'error' => '403 — missing settings.manage permission'], 403);
+        }
+
+        $result = $this->broadcast->aiDraft(
+            (string) $request->input('instruction', ''),
+            (string) $request->input('message', '')
+        );
+
+        return Response::json($result, $result['success'] ? 200 : 400);
     }
 
     private function render(array $extra): Response
