@@ -96,6 +96,7 @@ $groups = [
         '/admin/email-log' => 'Email History',
         '/admin/languages' => 'Languages',
         '/admin/notification-endpoints' => 'Notifications',
+        '/admin/whatsapp' => 'WhatsApp Alerts',
         '/admin/theme' => 'Theme',
         '/admin/ai' => 'AI Copilot',
         '/admin/cron' => 'Cron & Automation',
