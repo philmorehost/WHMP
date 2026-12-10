@@ -69,10 +69,28 @@ final class WhatsAppNotifier
         }
     }
 
-    /** Sends to one client phone (skipped when the audience toggle is off or no number). */
+    /**
+     * Sends to one client phone when the audience toggle allows it — used
+     * by the AUTOMATED event notifications.
+     */
     public function notifyClient(?string $rawPhone, string $message): bool
     {
-        if (!$this->settings->notifyClients() || $rawPhone === null || trim($rawPhone) === '') {
+        if (!$this->settings->notifyClients()) {
+            return false;
+        }
+
+        return $this->sendToClient($rawPhone, $message);
+    }
+
+    /**
+     * Sends to one client phone regardless of the audience toggle — used by
+     * ADMIN-INITIATED sends (reminders, broadcasts): the admin explicitly
+     * clicked send, so the automation switch must not veto them. Still
+     * normalises, logs and fails soft exactly like every other send.
+     */
+    public function sendToClient(?string $rawPhone, string $message): bool
+    {
+        if ($rawPhone === null || trim($rawPhone) === '') {
             return false;
         }
 

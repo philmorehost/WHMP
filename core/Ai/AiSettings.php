@@ -28,6 +28,7 @@ final class AiSettings
         'domain_suggestions' => 'AI domain-name suggestions',
         'onboarding' => 'Client onboarding copilot',
         'marketing_copilot' => 'Marketing campaign copilot (write / refine)',
+        'whatsapp_copilot' => 'WhatsApp composer (draft / refine messages)',
         'promo_banner_copilot' => 'Promo banner copy generator',
         'kb_copilot' => 'Knowledgebase article/category writer + diagram generator',
     ];

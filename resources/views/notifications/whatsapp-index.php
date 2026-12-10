@@ -1,5 +1,7 @@
 <?php
 
+use CodeVault\Notifications\WhatsApp\WhatsAppBroadcast;
+
 /** @var bool $enabled */
 /** @var bool $isConfigured */
 /** @var string $accountSid */
@@ -13,6 +15,13 @@
 /** @var bool $flashSaved */
 /** @var string|null $flashTest */
 /** @var string $flashMessage */
+/** @var bool $flashBroadcast */
+/** @var string $broadcastAudience */
+/** @var int $broadcastSent */
+/** @var int $broadcastSkipped */
+/** @var int $broadcastFailed */
+/** @var array{invoices: int, orders: int, all: int} $audienceCounts */
+/** @var bool $aiReady */
 ?>
 <div class="cv-card" style="margin-bottom:var(--cv-space-4);">
     <h1 class="cv-card__title">💬 WhatsApp Alerts (Twilio)</h1>
@@ -42,6 +51,15 @@
         <?= $flashTest === 'sent' ? '✓ ' : '✕ ' ?><?= e($flashMessage) ?>
     </div>
 <?php endif; ?>
+<?php if ($flashBroadcast): ?>
+    <?php $audienceLabels = ['invoices' => 'unpaid-invoice reminders', 'orders' => 'pending-order reminders', 'all' => 'broadcast']; ?>
+    <div class="cv-alert cv-alert--success" style="margin-bottom:var(--cv-space-4);">
+        ✓ <?= e($audienceLabels[$broadcastAudience] ?? 'Send') ?> finished — <strong><?= $broadcastSent ?> sent</strong>,
+        <?= $broadcastSkipped ?> skipped (no usable WhatsApp number),
+        <?= $broadcastFailed ?> failed. <?= e($flashMessage) ?>
+        Every send is listed in <code>storage/logs/whatsapp.log</code>.
+    </div>
+<?php endif; ?>
 
 <div class="cv-card" style="margin-bottom:var(--cv-space-4);">
     <h2 class="cv-card__title">What gets sent</h2>
@@ -62,13 +80,97 @@
         outage never blocks the invoice, payment or ticket action that triggered it — failures (and every send)
         are recorded in <code>storage/logs/whatsapp.log</code> for checking.
     </p>
+</div>
+
+<div class="cv-card" style="margin-bottom:var(--cv-space-4);">
+    <h2 class="cv-card__title">Set up in five steps (free Sandbox first)</h2>
+    <ol style="color:var(--cv-text-secondary);line-height:1.9;">
+        <li>
+            <strong>Create a Twilio account</strong> at <strong>console.twilio.com</strong> (free trial credit included).
+            On the dashboard home page, copy your <strong>Account SID</strong> (<code>AC…</code>) and
+            <strong>Auth Token</strong> — both sit right under your account name.
+        </li>
+        <li>
+            <strong>Join the WhatsApp Sandbox</strong> (works immediately, free): Twilio Console →
+            <strong>Messaging → Try it out → Send a WhatsApp message</strong>. From your phone, send the code shown
+            there (e.g. <code>join yellow-zebra</code>) to the sandbox number <strong>+1 415 523 8886</strong> as a
+            WhatsApp message. Anyone who should receive test alerts must do this once — the sandbox can only talk
+            to phones that joined.
+        </li>
+        <li>
+            <strong>Save your credentials here</strong>: paste the Account SID and Auth Token below, set the
+            <strong>sender number</strong> to the sandbox number (+14155238886), tick
+            <strong>Enable WhatsApp notifications</strong>, add your phone under
+            <strong>Admin alert numbers</strong>, then click <strong>Save WhatsApp Settings</strong>.
+        </li>
+        <li>
+            <strong>Prove it works</strong>: click <strong>📤 Send test WhatsApp</strong> — you should get the test
+            message on your phone within seconds. If not, the error shown tells you exactly what Twilio rejected
+            (wrong token, number not joined to the sandbox, unverified sender…).
+        </li>
+        <li>
+            <strong>Go live</strong> when the test lands: in Twilio, order a WhatsApp-capable sender under
+            <strong>Messaging → Try it out → … or use a registered WhatsApp sender</strong> (Meta business
+            verification takes a day or two). Swap the sandbox number for your real one in the sender field —
+            clients need NOT join anything once you use a registered sender.
+        </li>
+    </ol>
+    <div class="cv-alert cv-alert--warning" style="margin-top:var(--cv-space-3);">
+        <strong>About Meta's 24-hour rule:</strong> WhatsApp lets a business send free-form messages only within
+        24 hours of the contact's last message to you. Outside that window Twilio requires approved
+        <strong>template</strong> messages (created in Twilio's Content Template builder and approved by Meta).
+        In practice: transactional alerts (invoices, payments, tickets) sent from the Sandbox work for testing;
+        for production volume — especially marketing broadcasts — register your sender and get your templates
+        approved, then keep campaigns to opted-in audiences.
+    </div>
+</div>
+
+<div class="cv-card" style="margin-bottom:var(--cv-space-4);">
+    <h2 class="cv-card__title">✍️ Compose & send (reminders + broadcasts)</h2>
     <p style="color:var(--cv-text-secondary);">
-        <strong>Twilio notes:</strong> a WhatsApp sender must be provisioned in your Twilio account (a
-        Meta-verified WhatsApp number, or the Twilio Sandbox while testing — join the sandbox from your phone
-        first). Meta's rules let a business send <em>free-form</em> messages only within 24 hours of the
-        contact's last inbound message; outside that window Twilio requires approved template messages.
-        Start with the Sandbox for testing, then move to a registered WhatsApp sender for production.
+        Send <strong>unpaid-invoice reminders</strong>, <strong>pending-order reminders</strong> (one message per
+        client, content built automatically), or a <strong>marketing/announcement broadcast</strong> you write —
+        optionally drafted or polished by your AI copilot. Use <code>{first_name}</code> in a broadcast to
+        personalise it per client. Clients without a usable WhatsApp number are skipped and counted, never guessed.
     </p>
+    <form method="post" action="/admin/whatsapp/broadcast" onsubmit="return confirm('Send now to the selected audience? This cannot be undone.');">
+        <?= csrf_field() ?>
+        <div class="cv-field">
+            <label class="cv-label">Audience</label>
+            <select class="cv-select" name="audience" style="max-width:32rem;">
+                <option value="invoices">🔔 Clients with unpaid invoices (<?= $audienceCounts['invoices'] ?>)</option>
+                <option value="orders">🔔 Clients with pending orders (<?= $audienceCounts['orders'] ?>)</option>
+                <option value="all">📣 All clients with a WhatsApp number (<?= $audienceCounts['all'] ?>)</option>
+            </select>
+            <p style="color:var(--cv-text-secondary);font-size:var(--cv-text-xs);">
+                The first two audiences get an automatic reminder message (invoice number, amount, due date /
+                order number); the broadcast audience sends exactly the message below. Sends are capped at
+                <?= WhatsAppBroadcast::BATCH_LIMIT ?> per click — the summary tells you when more remain.
+            </p>
+        </div>
+        <div class="cv-field">
+            <label class="cv-label">Message (used by the broadcast audience)</label>
+            <textarea class="cv-textarea" id="wa-message" name="message" rows="5" style="max-width:44rem;"
+                      placeholder="e.g. Hi {first_name}! 🎉 January sale: 20% off ALL yearly hosting plans until Jan 31. Reply here or open a ticket to claim it."></textarea>
+        </div>
+        <div class="cv-field">
+            <label class="cv-label">AI instruction — draft from scratch, or refine the message above</label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;max-width:44rem;">
+                <input class="cv-input" type="text" id="wa-instruction" name="instruction" style="flex:1;min-width:16rem;"
+                       placeholder="e.g. friendly promo for our January sale, 20% off yearly plans, ends Jan 31, one emoji">
+                <button class="cv-btn cv-btn--secondary" type="button" id="wa-ai-btn">✨ Draft with AI</button>
+            </div>
+            <p style="color:var(--cv-text-secondary);font-size:var(--cv-text-xs);">
+                <?php if ($aiReady): ?>
+                    Uses your AI Copilot credentials (Configuration → AI Copilot) — the draft lands in the message box for you to edit before sending.
+                <?php else: ?>
+                    Needs the AI Copilot set up first (Configuration → AI Copilot → API key) and the “WhatsApp composer” feature switched on.
+                <?php endif; ?>
+            </p>
+            <p id="wa-ai-status" style="display:none;font-size:var(--cv-text-xs);"></p>
+        </div>
+        <button class="cv-btn" type="submit">📣 Send to audience</button>
+    </form>
 </div>
 
 <div class="cv-card" style="margin-bottom:var(--cv-space-4);">
@@ -140,3 +242,58 @@
         <button class="cv-btn cv-btn--secondary" type="submit">📤 Send test WhatsApp</button>
     </form>
 </div>
+
+<script>
+(function () {
+    var btn = document.getElementById('wa-ai-btn');
+    if (!btn) { return; }
+    var instruction = document.getElementById('wa-instruction');
+    var message = document.getElementById('wa-message');
+    var statusEl = document.getElementById('wa-ai-status');
+    var tokenInput = document.querySelector('form[action="/admin/whatsapp/broadcast"] input[name="_token"]');
+
+    function setStatus(color, text) {
+        statusEl.style.display = 'block';
+        statusEl.style.color = color;
+        statusEl.textContent = text;
+    }
+
+    btn.addEventListener('click', function () {
+        var text = (instruction.value || '').trim();
+
+        if (text === '') {
+            setStatus('var(--cv-color-danger-500)', 'Describe what the message should say first (or how to refine it).');
+            return;
+        }
+
+        btn.disabled = true;
+        setStatus('var(--cv-text-secondary)', 'Drafting with AI…');
+
+        var body = new FormData();
+        body.append('instruction', text);
+        body.append('message', message.value || '');
+        body.append('_token', tokenInput ? tokenInput.value : '');
+
+        fetch('/admin/whatsapp/ai-draft', {
+            method: 'POST',
+            headers: { 'X-Requested-With': 'XMLHttpRequest' },
+            body: body,
+        })
+            .then(function (r) { return r.json(); })
+            .then(function (data) {
+                btn.disabled = false;
+
+                if (data && data.success && data.text) {
+                    message.value = data.text;
+                    setStatus('var(--cv-color-success-600)', 'Draft ready — review and edit before sending.');
+                } else {
+                    setStatus('var(--cv-color-danger-500)', (data && data.error) || 'AI draft failed.');
+                }
+            })
+            .catch(function () {
+                btn.disabled = false;
+                setStatus('var(--cv-color-danger-500)', 'AI request failed — check your connection and the AI Copilot settings.');
+            });
+    });
+})();
+</script>

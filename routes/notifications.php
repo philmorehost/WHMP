@@ -12,6 +12,8 @@ use CodeVault\Notifications\WhatsApp\WhatsAppAdminController;
 $router->get('/admin/whatsapp', [WhatsAppAdminController::class, 'index']);
 $router->post('/admin/whatsapp', [WhatsAppAdminController::class, 'save']);
 $router->post('/admin/whatsapp/test', [WhatsAppAdminController::class, 'test']);
+$router->post('/admin/whatsapp/broadcast', [WhatsAppAdminController::class, 'broadcast']);
+$router->post('/admin/whatsapp/ai-draft', [WhatsAppAdminController::class, 'aiDraft']);
 
 $router->get('/admin/notification-endpoints', [NotificationEndpointController::class, 'index']);
 $router->post('/admin/notification-endpoints', [NotificationEndpointController::class, 'store']);
