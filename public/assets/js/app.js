@@ -3980,7 +3980,7 @@
     // renders style="display:none" on non-selected providers) plus this
     // file owns the dynamic parts.
 
-    // Provider switch (Termii / Meta Cloud API / Twilio) — show only the
+    // Provider switch (Meta Cloud API / Twilio) — show only the
     // selected provider's credential block.
     var waDriver = document.getElementById('wa-driver');
     if (waDriver) {

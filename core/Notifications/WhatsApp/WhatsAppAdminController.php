@@ -146,7 +146,6 @@ final class WhatsAppAdminController
             'accountSid' => $this->settings->accountSid(),
             'hasToken' => $this->settings->authToken() !== '',
             'hasMetaToken' => $this->settings->metaAccessToken() !== '',
-            'hasTermiiKey' => $this->settings->termiiApiKey() !== '',
             'metaPhoneNumberId' => $this->settings->metaPhoneNumberId(),
             'fromNumber' => $this->settings->fromNumber(),
             'adminNumbers' => implode(', ', $this->settings->adminNumbers()),

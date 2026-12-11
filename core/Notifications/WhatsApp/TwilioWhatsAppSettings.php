@@ -41,7 +41,6 @@ final class TwilioWhatsAppSettings
     private const KEY_NOTIFY_ADMINS = 'whatsapp_notify_admins';
     private const KEY_META_TOKEN = 'whatsapp_meta_token';
     private const KEY_META_PHONE_ID = 'whatsapp_meta_phone_id';
-    private const KEY_TERMII_API_KEY = 'whatsapp_termii_api_key';
     private const KEY_EVENTS = 'whatsapp_events';
 
     /** @var array<string, string>|null per-process memo of the settings rows */
@@ -59,16 +58,15 @@ final class TwilioWhatsAppSettings
 
     /**
      * Which provider transport sends the messages. 'twilio' (the original
-     * integration), 'meta_cloud' (Meta's official WhatsApp Cloud API —
-     * pay per conversation directly with Meta) and 'termii' (Nigerian,
-     * Naira wallet, API-key-only setup). Unknown values fall back to
-     * twilio so a mangled row can never leave the module dead.
+     * integration) or 'meta_cloud' (Meta's official WhatsApp Cloud API —
+     * pay per conversation directly with Meta). Unknown values fall back
+     * to twilio so a mangled row can never leave the module dead.
      */
     public function driver(): string
     {
         $driver = strtolower(trim((string) $this->raw(self::KEY_DRIVER)));
 
-        return in_array($driver, ['twilio', 'meta_cloud', 'termii'], true) ? $driver : 'twilio';
+        return in_array($driver, ['twilio', 'meta_cloud'], true) ? $driver : 'twilio';
     }
 
     public function metaAccessToken(): string
@@ -79,11 +77,6 @@ final class TwilioWhatsAppSettings
     public function metaPhoneNumberId(): string
     {
         return trim((string) $this->raw(self::KEY_META_PHONE_ID));
-    }
-
-    public function termiiApiKey(): string
-    {
-        return trim((string) $this->raw(self::KEY_TERMII_API_KEY));
     }
 
     public function accountSid(): string
@@ -146,7 +139,6 @@ final class TwilioWhatsAppSettings
     {
         return match ($this->driver()) {
             'meta_cloud' => $this->metaAccessToken() !== '' && $this->metaPhoneNumberId() !== '',
-            'termii' => $this->termiiApiKey() !== '' && $this->fromNumber() !== '',
             // twilio (default): SID + token + WhatsApp sender number.
             default => $this->accountSid() !== '' && $this->authToken() !== '' && $this->fromNumber() !== '',
         };
@@ -172,8 +164,9 @@ final class TwilioWhatsAppSettings
      *
      * @param array<string, mixed> $inputs
      * @param string|array<string, string>|null $saved the saved secret(s) —
-     *   a plain string means the (twilio) auth token; an array keys meta/termii
-     *   secrets by their settings-row names so a blank field keeps them.
+     *   a plain string means the (twilio) auth token; an array keys the
+     *   provider secrets by their settings-row names so a blank field keeps
+     *   the saved value instead of wiping it.
      * @return array<string, string>
      */
     public static function prepare(array $inputs, string|array|null $saved): array
@@ -190,11 +183,6 @@ final class TwilioWhatsAppSettings
             $metaToken = (string) ($saved['whatsapp_meta_token'] ?? '');
         }
 
-        $termiiKey = trim((string) ($inputs['termii_api_key'] ?? ''));
-        if ($termiiKey === '') {
-            $termiiKey = (string) ($saved['whatsapp_termii_api_key'] ?? '');
-        }
-
         $cc = preg_replace('/\D/', '', (string) ($inputs['default_country_code'] ?? '')) ?? '';
 
         $events = [];
@@ -206,12 +194,11 @@ final class TwilioWhatsAppSettings
 
         return [
             self::KEY_ENABLED => !empty($inputs['enabled']) ? '1' : '0',
-            self::KEY_DRIVER => in_array($driver, ['twilio', 'meta_cloud', 'termii'], true) ? $driver : 'twilio',
+            self::KEY_DRIVER => in_array($driver, ['twilio', 'meta_cloud'], true) ? $driver : 'twilio',
             self::KEY_ACCOUNT_SID => $sid,
             self::KEY_AUTH_TOKEN => $token,
             self::KEY_META_TOKEN => $metaToken,
             self::KEY_META_PHONE_ID => trim((string) ($inputs['meta_phone_id'] ?? '')),
-            self::KEY_TERMII_API_KEY => $termiiKey,
             self::KEY_FROM_NUMBER => trim((string) ($inputs['from_number'] ?? '')),
             self::KEY_ADMIN_NUMBERS => trim((string) ($inputs['admin_numbers'] ?? '')),
             self::KEY_DEFAULT_CC => $cc,
@@ -231,7 +218,7 @@ final class TwilioWhatsAppSettings
     {
         if ($this->memo === null) {
             $this->memo = [];
-            foreach ([self::KEY_ENABLED, self::KEY_DRIVER, self::KEY_ACCOUNT_SID, self::KEY_AUTH_TOKEN, self::KEY_FROM_NUMBER, self::KEY_ADMIN_NUMBERS, self::KEY_DEFAULT_CC, self::KEY_META_TOKEN, self::KEY_META_PHONE_ID, self::KEY_TERMII_API_KEY, self::KEY_NOTIFY_CLIENTS, self::KEY_NOTIFY_ADMINS, self::KEY_EVENTS] as $k) {
+            foreach ([self::KEY_ENABLED, self::KEY_DRIVER, self::KEY_ACCOUNT_SID, self::KEY_AUTH_TOKEN, self::KEY_FROM_NUMBER, self::KEY_ADMIN_NUMBERS, self::KEY_DEFAULT_CC, self::KEY_META_TOKEN, self::KEY_META_PHONE_ID, self::KEY_NOTIFY_CLIENTS, self::KEY_NOTIFY_ADMINS, self::KEY_EVENTS] as $k) {
                 $this->memo[$k] = (string) ($this->settings->get($k, '') ?? '');
             }
         }

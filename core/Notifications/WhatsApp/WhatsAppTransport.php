@@ -6,7 +6,7 @@ namespace CodeVault\Notifications\WhatsApp;
 
 /**
  * One seam between WhatsAppNotifier and whichever WhatsApp provider is
- * configured — Twilio, Meta's WhatsApp Cloud API, or Termii. A send is
+ * configured — Twilio or Meta's WhatsApp Cloud API. A send is
  * fire-and-report: true = accepted (queued) by the provider, false =
  * rejected or unreachable, with a human-readable reason in lastError()
  * for the log and the admin test button.
