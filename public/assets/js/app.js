@@ -3969,4 +3969,95 @@
             if (selectAll && !selectAll.checked && selected === boxes.length && boxes.length > 0) { selectAll.checked = true; }
         });
     })();
+
+    // WhatsApp Alerts page (notifications/whatsapp-index.php). The first
+    // version of these three behaviours was inline <script> + onchange /
+    // onsubmit attributes — all silently dead under the CSP (script-src
+    // 'self', no nonce on admin pages), with a nasty visible symptom: the
+    // provider toggle never ran, so EVERY provider's credential fields
+    // showed on the settings card at once. Same migration as the WHMCS
+    // migrator block above: server-side initial visibility (the view
+    // renders style="display:none" on non-selected providers) plus this
+    // file owns the dynamic parts.
+
+    // Provider switch (Termii / Meta Cloud API / Twilio) — show only the
+    // selected provider's credential block.
+    var waDriver = document.getElementById('wa-driver');
+    if (waDriver) {
+        var waProviderBlocks = document.querySelectorAll('.wa-provider');
+
+        waDriver.addEventListener('change', function () {
+            var selected = 'wa-provider-' + waDriver.value;
+
+            waProviderBlocks.forEach(function (el) {
+                el.style.display = el.id === selected ? 'block' : 'none';
+            });
+        });
+    }
+
+    // The broadcast form's confirm moves here too (an inline onsubmit is
+    // exactly as dead as the scripts were).
+    var waBroadcastForm = document.querySelector('form[action="/admin/whatsapp/broadcast"]');
+    if (waBroadcastForm && waBroadcastForm.getAttribute('data-confirm')) {
+        waBroadcastForm.addEventListener('submit', function (event) {
+            if (!window.confirm(waBroadcastForm.getAttribute('data-confirm'))) {
+                event.preventDefault();
+            }
+        });
+    }
+
+    // AI composer — drafts/refines the broadcast message through the
+    // admin JSON endpoint and drops the text into the message box.
+    var waAiBtn = document.getElementById('wa-ai-btn');
+    if (waAiBtn) {
+        var waInstruction = document.getElementById('wa-instruction');
+        var waMessage = document.getElementById('wa-message');
+        var waStatus = document.getElementById('wa-ai-status');
+        var waToken = document.querySelector('form[action="/admin/whatsapp/broadcast"] input[name="_token"]');
+
+        var waSetStatus = function (color, text) {
+            if (!waStatus) { return; }
+            waStatus.style.display = 'block';
+            waStatus.style.color = color;
+            waStatus.textContent = text;
+        };
+
+        waAiBtn.addEventListener('click', function () {
+            var instruction = (waInstruction && waInstruction.value || '').trim();
+
+            if (instruction === '') {
+                waSetStatus('var(--cv-color-danger-500)', 'Describe what the message should say first (or how to refine it).');
+                return;
+            }
+
+            waAiBtn.disabled = true;
+            waSetStatus('var(--cv-text-secondary)', 'Drafting with AI…');
+
+            var body = new FormData();
+            body.append('instruction', instruction);
+            body.append('message', waMessage && waMessage.value || '');
+            body.append('_token', waToken ? waToken.value : '');
+
+            fetch('/admin/whatsapp/ai-draft', {
+                method: 'POST',
+                headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                body: body,
+            })
+                .then(function (r) { return r.json(); })
+                .then(function (data) {
+                    waAiBtn.disabled = false;
+
+                    if (data && data.success && data.text) {
+                        waMessage.value = data.text;
+                        waSetStatus('var(--cv-color-success-600)', 'Draft ready — review and edit before sending.');
+                    } else {
+                        waSetStatus('var(--cv-color-danger-500)', (data && data.error) || 'AI draft failed.');
+                    }
+                })
+                .catch(function () {
+                    waAiBtn.disabled = false;
+                    waSetStatus('var(--cv-color-danger-500)', 'AI request failed — check your connection and the AI Copilot settings.');
+                });
+        });
+    }
 })();

@@ -146,7 +146,7 @@ use CodeVault\Notifications\WhatsApp\WhatsAppBroadcast;
         optionally drafted or polished by your AI copilot. Use <code>{first_name}</code> in a broadcast to
         personalise it per client. Clients without a usable WhatsApp number are skipped and counted, never guessed.
     </p>
-    <form method="post" action="/admin/whatsapp/broadcast" onsubmit="return confirm('Send now to the selected audience? This cannot be undone.');">
+    <form method="post" action="/admin/whatsapp/broadcast" data-confirm="Send now to the selected audience? This cannot be undone.">
         <?= csrf_field() ?>
         <div class="cv-field">
             <label class="cv-label">Audience</label>
@@ -192,7 +192,7 @@ use CodeVault\Notifications\WhatsApp\WhatsAppBroadcast;
         <?= csrf_field() ?>
         <div class="cv-field">
             <label class="cv-label">Provider</label>
-            <select class="cv-select" name="driver" id="wa-driver" style="max-width:32rem;" onchange="waToggleProviders()">
+            <select class="cv-select" name="driver" id="wa-driver" style="max-width:32rem;">
                 <option value="termii" <?= $driver === 'termii' ? 'selected' : '' ?>>Termii — Nigerian, pay-as-you-go in Naira, easiest setup (recommended)</option>
                 <option value="meta_cloud" <?= $driver === 'meta_cloud' ? 'selected' : '' ?>>Meta WhatsApp Cloud API — official, pay per conversation directly with Meta</option>
                 <option value="twilio" <?= $driver === 'twilio' ? 'selected' : '' ?>>Twilio — global, credit-card billing</option>
@@ -205,7 +205,7 @@ use CodeVault\Notifications\WhatsApp\WhatsAppBroadcast;
             </label>
         </div>
 
-        <div id="wa-provider-termii" class="wa-provider">
+        <div id="wa-provider-termii" class="wa-provider"<?= $driver === 'termii' ? '' : ' style="display:none;"' ?>>
             <h3 style="margin:var(--cv-space-3) 0;">Termii</h3>
             <div class="cv-field">
                 <label class="cv-label">Termii API Key</label>
@@ -214,7 +214,7 @@ use CodeVault\Notifications\WhatsApp\WhatsAppBroadcast;
             </div>
         </div>
 
-        <div id="wa-provider-meta_cloud" class="wa-provider">
+        <div id="wa-provider-meta_cloud" class="wa-provider"<?= $driver === 'meta_cloud' ? '' : ' style="display:none;"' ?>>
             <h3 style="margin:var(--cv-space-3) 0;">Meta WhatsApp Cloud API</h3>
             <div class="cv-field">
                 <label class="cv-label">Access token (permanent System User token)</label>
@@ -226,7 +226,7 @@ use CodeVault\Notifications\WhatsApp\WhatsAppBroadcast;
             </div>
         </div>
 
-        <div id="wa-provider-twilio" class="wa-provider">
+        <div id="wa-provider-twilio" class="wa-provider"<?= $driver === 'twilio' ? '' : ' style="display:none;"' ?>>
             <h3 style="margin:var(--cv-space-3) 0;">Twilio</h3>
             <div class="cv-field">
                 <label class="cv-label">Twilio Account SID</label>
@@ -290,57 +290,3 @@ use CodeVault\Notifications\WhatsApp\WhatsAppBroadcast;
     </form>
 </div>
 
-<script>
-(function () {
-    var btn = document.getElementById('wa-ai-btn');
-    if (!btn) { return; }
-    var instruction = document.getElementById('wa-instruction');
-    var message = document.getElementById('wa-message');
-    var statusEl = document.getElementById('wa-ai-status');
-    var tokenInput = document.querySelector('form[action="/admin/whatsapp/broadcast"] input[name="_token"]');
-
-    function setStatus(color, text) {
-        statusEl.style.display = 'block';
-        statusEl.style.color = color;
-        statusEl.textContent = text;
-    }
-
-    btn.addEventListener('click', function () {
-        var text = (instruction.value || '').trim();
-
-        if (text === '') {
-            setStatus('var(--cv-color-danger-500)', 'Describe what the message should say first (or how to refine it).');
-            return;
-        }
-
-        btn.disabled = true;
-        setStatus('var(--cv-text-secondary)', 'Drafting with AI…');
-
-        var body = new FormData();
-        body.append('instruction', text);
-        body.append('message', message.value || '');
-        body.append('_token', tokenInput ? tokenInput.value : '');
-
-        fetch('/admin/whatsapp/ai-draft', {
-            method: 'POST',
-            headers: { 'X-Requested-With': 'XMLHttpRequest' },
-            body: body,
-        })
-            .then(function (r) { return r.json(); })
-            .then(function (data) {
-                btn.disabled = false;
-
-                if (data && data.success && data.text) {
-                    message.value = data.text;
-                    setStatus('var(--cv-color-success-600)', 'Draft ready — review and edit before sending.');
-                } else {
-                    setStatus('var(--cv-color-danger-500)', (data && data.error) || 'AI draft failed.');
-                }
-            })
-            .catch(function () {
-                btn.disabled = false;
-                setStatus('var(--cv-color-danger-500)', 'AI request failed — check your connection and the AI Copilot settings.');
-            });
-    });
-})();
-</script>
