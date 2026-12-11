@@ -18,6 +18,7 @@ use CodeVault\Notifications\WhatsApp\WhatsAppBroadcast;
 /** @var bool $flashSaved */
 /** @var string|null $flashTest */
 /** @var string $flashMessage */
+/** @var string $flashConnect */
 /** @var bool $flashBroadcast */
 /** @var string $broadcastAudience */
 /** @var int $broadcastSent */
@@ -25,14 +26,21 @@ use CodeVault\Notifications\WhatsApp\WhatsAppBroadcast;
 /** @var int $broadcastFailed */
 /** @var array{invoices: int, orders: int, all: int} $audienceCounts */
 /** @var bool $aiReady */
+/** @var string $metaAppId */
+/** @var bool $hasMetaAppSecret */
+/** @var string $metaConfigId */
+/** @var bool $metaConnectReady */
+/** @var int $metaTokenExpires */
+/** @var string $metaRedirectUri */
 ?>
 <div class="cv-card" style="margin-bottom:var(--cv-space-4);">
-    <h1 class="cv-card__title">💬 WhatsApp Alerts (Twilio)</h1>
+    <h1 class="cv-card__title">💬 WhatsApp Alerts</h1>
     <p><a href="/admin">&larr; Back to dashboard</a></p>
     <p style="color:var(--cv-text-secondary);">
         Sends real-time WhatsApp messages to <strong>clients</strong> (the mobile number saved on their account)
         and <strong>your admin numbers</strong> for invoices, payments, service status changes, domain renewals,
-        registration verification and support tickets — powered by your own Twilio account.
+        registration verification and support tickets — powered by your own Meta Cloud API account (official,
+        no monthly platform fee) or Twilio, selected below.
     </p>
     <p>
         <?php if ($enabled): ?>
@@ -52,6 +60,12 @@ use CodeVault\Notifications\WhatsApp\WhatsAppBroadcast;
 <?php if ($flashTest !== null && $flashTest !== ''): ?>
     <div class="cv-alert <?= $flashTest === 'sent' ? 'cv-alert--success' : 'cv-alert--error' ?>" style="margin-bottom:var(--cv-space-4);">
         <?= $flashTest === 'sent' ? '✓ ' : '✕ ' ?><?= e($flashMessage) ?>
+    </div>
+<?php endif; ?>
+<?php if ($flashConnect !== ''): ?>
+    <?php $connectClass = $flashConnect === 'connected' ? 'cv-alert--success' : ($flashConnect === 'error' ? 'cv-alert--error' : 'cv-alert--warning'); ?>
+    <div class="cv-alert <?= $connectClass ?>" style="margin-bottom:var(--cv-space-4);">
+        <?= $flashConnect === 'connected' ? '✓ ' : ($flashConnect === 'error' ? '✕ ' : 'ℹ ') ?><?= e($flashMessage) ?>
     </div>
 <?php endif; ?>
 <?php if ($flashBroadcast): ?>
@@ -79,14 +93,19 @@ use CodeVault\Notifications\WhatsApp\WhatsAppBroadcast;
         </tbody>
     </table>
     <p style="color:var(--cv-text-secondary);margin-top:var(--cv-space-3);">
-        Every event can be switched off individually below. Sends are <strong>best-effort</strong>: a Twilio
+        Every event can be switched off individually below. Sends are <strong>best-effort</strong>: a provider
         outage never blocks the invoice, payment or ticket action that triggered it — failures (and every send)
         are recorded in <code>storage/logs/whatsapp.log</code> for checking.
     </p>
 </div>
 
 <div class="cv-card" style="margin-bottom:var(--cv-space-4);">
-    <h2 class="cv-card__title">Set up in five steps (Twilio shown; Meta Cloud API is the zero-monthly-fee alternative)</h2>
+    <h2 class="cv-card__title">Set up — Twilio in five steps</h2>
+    <div class="cv-alert cv-alert--info" style="margin-bottom:var(--cv-space-3);">
+        <strong>Using Meta Cloud API?</strong> Skip this card entirely: select <strong>Meta WhatsApp Cloud API</strong>
+        under Provider in the settings form below and follow the <strong>⚡ One-click connect</strong> card inside it —
+        it walks you through Meta's side in three small steps and then connects the token and phone number in one click.
+    </div>
     <ol style="color:var(--cv-text-secondary);line-height:1.9;">
         <li>
             <strong>Create a Twilio account</strong> at <strong>console.twilio.com</strong> (free trial credit included).
@@ -196,8 +215,72 @@ use CodeVault\Notifications\WhatsApp\WhatsAppBroadcast;
 
         <div id="wa-provider-meta_cloud" class="wa-provider"<?= $driver === 'meta_cloud' ? '' : ' style="display:none;"' ?>>
             <h3 style="margin:var(--cv-space-3) 0;">Meta WhatsApp Cloud API</h3>
+
+            <div class="cv-alert cv-alert--info" style="margin-bottom:var(--cv-space-3);">
+                <?php if ($metaConnectReady): ?>
+                    <strong>⚡ One-click connect</strong> — your Meta app is linked. Click the button, grant access in the
+                    Facebook window, and the token <em>and</em> your WhatsApp phone number are discovered and saved automatically.
+                    <?php if ($metaTokenExpires > 0): ?>
+                        <p style="margin:var(--cv-space-2) 0;">✓ <strong>Connected</strong> — access token valid until <?= date('j M Y', $metaTokenExpires) ?>. When it nears expiry (or Meta ever rejects it), reconnect here in one click.</p>
+                    <?php elseif ($hasMetaToken): ?>
+                        <p style="margin:var(--cv-space-2) 0;">✓ <strong>Connected</strong> — a token is saved (expiry unknown; reconnect to refresh it).</p>
+                    <?php else: ?>
+                        <p style="margin:var(--cv-space-2) 0;">Not connected yet — click below and accept Facebook's grant screen.</p>
+                    <?php endif; ?>
+                    <div style="display:flex;gap:var(--cv-space-3);align-items:center;flex-wrap:wrap;margin:var(--cv-space-2) 0 0;">
+                        <a class="cv-btn" href="/admin/whatsapp/connect">🔗 <?= $hasMetaToken ? 'Reconnect with Facebook' : 'Connect with Facebook' ?></a>
+                        <?php if ($hasMetaToken): ?>
+                            <form method="post" action="/admin/whatsapp/disconnect" data-confirm="Remove the saved Meta connection (token and phone number)?">
+                                <?= csrf_field() ?>
+                                <button class="cv-btn cv-btn--secondary" type="submit">Disconnect</button>
+                            </form>
+                        <?php endif; ?>
+                    </div>
+                <?php else: ?>
+                    <strong>⚡ One-click connect</strong> — three quick steps on Meta's site (do them once, ≈3 minutes),
+                    then this page connects everything in one click:
+                    <ol style="margin:var(--cv-space-2) 0 0;padding-left:1.4rem;line-height:1.8;">
+                        <li>
+                            Create a <strong>Business</strong>-type app at
+                            <a href="https://developers.facebook.com/apps" target="_blank" rel="noopener">developers.facebook.com/apps</a>
+                            and add the <strong>WhatsApp</strong> product to it (App Dashboard → Add Product).
+                        </li>
+                        <li>
+                            In the same app open <strong>Facebook Login for Business → Settings</strong>, click
+                            <strong>Create configuration</strong>, add the permissions
+                            <code>whatsapp_business_messaging</code>, <code>whatsapp_business_management</code> and
+                            <code>business_management</code>, and copy the <strong>Config ID</strong>.
+                        </li>
+                        <li>
+                            Copy the <strong>App ID</strong> and <strong>App Secret</strong> (App Settings → Basic).
+                            Paste all three into the fields below, and add the callback URL
+                            <input class="cv-input" type="text" value="<?= e($metaRedirectUri) ?>" readonly style="max-width:34rem;margin:6px 0;font-family:monospace;font-size:var(--cv-text-xs);">
+                            as a <strong>Valid OAuth Redirect URI</strong> on that same configuration screen.
+                        </li>
+                    </ol>
+                    <p style="margin:var(--cv-space-2) 0 0;">Save the form — the blue <strong>Connect with Facebook</strong> button appears right here. Works immediately for your own account; Meta may later ask for business verification before high-volume sending (their rule for every WhatsApp sender).</p>
+                <?php endif; ?>
+            </div>
+
             <div class="cv-field">
-                <label class="cv-label">Access token (permanent System User token)</label>
+                <label class="cv-label">Meta App ID</label>
+                <input class="cv-input" type="text" name="meta_app_id" value="<?= e($metaAppId) ?>" placeholder="1234567890123456 (App Settings → Basic)">
+            </div>
+            <div class="cv-field">
+                <label class="cv-label">Meta App Secret</label>
+                <input class="cv-input" type="password" name="meta_app_secret" value="" placeholder="<?= $hasMetaAppSecret ? '••••••••  (leave blank to keep the saved one)' : 'from App Settings → Basic' ?>">
+            </div>
+            <div class="cv-field">
+                <label class="cv-label">Facebook Login for Business Config ID</label>
+                <input class="cv-input" type="text" name="meta_config_id" value="<?= e($metaConfigId) ?>" placeholder="123456789012345 (Facebook Login for Business → Settings)">
+            </div>
+
+            <p style="color:var(--cv-text-secondary);font-size:var(--cv-text-xs);margin:var(--cv-space-3) 0 var(--cv-space-2);">
+                <strong>Manual paste (alternative)</strong> — Connect above fills both of these automatically; you only need them if
+                you prefer minting a System User token by hand:
+            </p>
+            <div class="cv-field">
+                <label class="cv-label">Access token</label>
                 <input class="cv-input" type="password" name="meta_token" value="" placeholder="<?= $hasMetaToken ? '••••••••  (leave blank to keep the saved one)' : 'paste the token from Business Settings → System Users' ?>">
             </div>
             <div class="cv-field">
@@ -258,7 +341,7 @@ use CodeVault\Notifications\WhatsApp\WhatsAppBroadcast;
 <div class="cv-card" style="margin-bottom:var(--cv-space-4);">
     <h2 class="cv-card__title">Send a test message</h2>
     <p style="color:var(--cv-text-secondary);">
-        Proves the credentials end to end: the message goes out through Twilio exactly as the real alerts do.
+        Proves the credentials end to end: the message goes out through your selected provider exactly as the real alerts do.
         Leave the field blank to send it to the first admin number above.
     </p>
     <form method="post" action="/admin/whatsapp/test">

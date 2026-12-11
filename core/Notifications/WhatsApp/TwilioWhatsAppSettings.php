@@ -41,6 +41,10 @@ final class TwilioWhatsAppSettings
     private const KEY_NOTIFY_ADMINS = 'whatsapp_notify_admins';
     private const KEY_META_TOKEN = 'whatsapp_meta_token';
     private const KEY_META_PHONE_ID = 'whatsapp_meta_phone_id';
+    private const KEY_META_APP_ID = 'whatsapp_meta_app_id';
+    private const KEY_META_APP_SECRET = 'whatsapp_meta_app_secret';
+    private const KEY_META_CONFIG_ID = 'whatsapp_meta_config_id';
+    private const KEY_META_TOKEN_EXPIRES = 'whatsapp_meta_token_expires_at';
     private const KEY_EVENTS = 'whatsapp_events';
 
     /** @var array<string, string>|null per-process memo of the settings rows */
@@ -77,6 +81,75 @@ final class TwilioWhatsAppSettings
     public function metaPhoneNumberId(): string
     {
         return trim((string) $this->raw(self::KEY_META_PHONE_ID));
+    }
+
+    /**
+     * Facebook App ID + App Secret + Login-for-Business config ID — the
+     * three values the one-click "Connect with Facebook" flow needs
+     * before it can open Meta's grant dialog. All belong to the admin's
+     * OWN Meta app (created free in the developer dashboard).
+     */
+    public function metaAppId(): string
+    {
+        return trim((string) $this->raw(self::KEY_META_APP_ID));
+    }
+
+    public function metaAppSecret(): string
+    {
+        return trim((string) $this->raw(self::KEY_META_APP_SECRET));
+    }
+
+    public function metaConfigId(): string
+    {
+        return trim((string) $this->raw(self::KEY_META_CONFIG_ID));
+    }
+
+    public function metaConnectReady(): bool
+    {
+        return $this->metaAppId() !== '' && $this->metaAppSecret() !== '' && $this->metaConfigId() !== '';
+    }
+
+    /**
+     * Unix timestamp at which the connected Meta user access token stops
+     * working (0 = unknown — e.g. a token pasted manually).
+     */
+    public function metaTokenExpiresAt(): int
+    {
+        return (int) $this->raw(self::KEY_META_TOKEN_EXPIRES);
+    }
+
+    /**
+     * Persists the result of a (re)connect: the access token and its
+     * expiry always, and — when the flow discovered the WhatsApp phone
+     * number — its ID plus switching the driver to Meta. Clearing token
+     * and expiry (empty token, 0) disconnects without touching other
+     * settings rows.
+     */
+    public function saveMetaConnection(string $token, int $expiresAt, ?string $phoneId): void
+    {
+        $this->settings->set(self::KEY_META_TOKEN, $token);
+        $this->settings->set(self::KEY_META_TOKEN_EXPIRES, (string) $expiresAt);
+
+        if ($phoneId !== null) {
+            $this->settings->set(self::KEY_META_PHONE_ID, $phoneId);
+            $this->settings->set(self::KEY_DRIVER, 'meta_cloud');
+        }
+
+        $this->memo = null;
+    }
+
+    /**
+     * Forgets the whole Meta connection — token, expiry, phone number ID —
+     * and falls back to the Twilio driver (a tokenless meta_cloud driver
+     * could only ever fail sends).
+     */
+    public function clearMetaConnection(): void
+    {
+        $this->settings->set(self::KEY_META_TOKEN, '');
+        $this->settings->set(self::KEY_META_TOKEN_EXPIRES, '0');
+        $this->settings->set(self::KEY_META_PHONE_ID, '');
+        $this->settings->set(self::KEY_DRIVER, 'twilio');
+        $this->memo = null;
     }
 
     public function accountSid(): string
@@ -152,7 +225,13 @@ final class TwilioWhatsAppSettings
      */
     public function saveFromInputs(array $inputs): void
     {
-        foreach (self::prepare($inputs, $this->authToken()) as $key => $value) {
+        // Every secret the form may leave blank must be carried over from
+        // its saved row — a blank field means "keep", never "wipe".
+        foreach (self::prepare($inputs, [
+            'whatsapp_auth_token' => $this->authToken(),
+            'whatsapp_meta_token' => $this->metaAccessToken(),
+            'whatsapp_meta_app_secret' => $this->metaAppSecret(),
+        ]) as $key => $value) {
             $this->settings->set($key, $value);
         }
 
@@ -183,6 +262,11 @@ final class TwilioWhatsAppSettings
             $metaToken = (string) ($saved['whatsapp_meta_token'] ?? '');
         }
 
+        $metaAppSecret = trim((string) ($inputs['meta_app_secret'] ?? ''));
+        if ($metaAppSecret === '') {
+            $metaAppSecret = (string) ($saved['whatsapp_meta_app_secret'] ?? '');
+        }
+
         $cc = preg_replace('/\D/', '', (string) ($inputs['default_country_code'] ?? '')) ?? '';
 
         $events = [];
@@ -199,6 +283,9 @@ final class TwilioWhatsAppSettings
             self::KEY_AUTH_TOKEN => $token,
             self::KEY_META_TOKEN => $metaToken,
             self::KEY_META_PHONE_ID => trim((string) ($inputs['meta_phone_id'] ?? '')),
+            self::KEY_META_APP_ID => trim((string) ($inputs['meta_app_id'] ?? '')),
+            self::KEY_META_APP_SECRET => $metaAppSecret,
+            self::KEY_META_CONFIG_ID => trim((string) ($inputs['meta_config_id'] ?? '')),
             self::KEY_FROM_NUMBER => trim((string) ($inputs['from_number'] ?? '')),
             self::KEY_ADMIN_NUMBERS => trim((string) ($inputs['admin_numbers'] ?? '')),
             self::KEY_DEFAULT_CC => $cc,
@@ -218,7 +305,7 @@ final class TwilioWhatsAppSettings
     {
         if ($this->memo === null) {
             $this->memo = [];
-            foreach ([self::KEY_ENABLED, self::KEY_DRIVER, self::KEY_ACCOUNT_SID, self::KEY_AUTH_TOKEN, self::KEY_FROM_NUMBER, self::KEY_ADMIN_NUMBERS, self::KEY_DEFAULT_CC, self::KEY_META_TOKEN, self::KEY_META_PHONE_ID, self::KEY_NOTIFY_CLIENTS, self::KEY_NOTIFY_ADMINS, self::KEY_EVENTS] as $k) {
+            foreach ([self::KEY_ENABLED, self::KEY_DRIVER, self::KEY_ACCOUNT_SID, self::KEY_AUTH_TOKEN, self::KEY_FROM_NUMBER, self::KEY_ADMIN_NUMBERS, self::KEY_DEFAULT_CC, self::KEY_META_TOKEN, self::KEY_META_PHONE_ID, self::KEY_META_APP_ID, self::KEY_META_APP_SECRET, self::KEY_META_CONFIG_ID, self::KEY_META_TOKEN_EXPIRES, self::KEY_NOTIFY_CLIENTS, self::KEY_NOTIFY_ADMINS, self::KEY_EVENTS] as $k) {
                 $this->memo[$k] = (string) ($this->settings->get($k, '') ?? '');
             }
         }
