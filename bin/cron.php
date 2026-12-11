@@ -90,6 +90,7 @@ use CodeVault\Billing\StaleInvoiceCancellationJob;
 use CodeVault\Reseller\ResellerCostBillingJob;
 use CodeVault\Reseller\DomainVerificationJob;
 use CodeVault\Reseller\ResellerMailboxJob;
+use CodeVault\Notifications\WhatsApp\WhatsAppMetaTokenRefreshJob;
 
 $kernel = new Kernel(dirname(__DIR__));
 
@@ -138,6 +139,12 @@ if (is_file($kernel->basePath('.installed.lock'))) {
     // safe to run repeatedly — a record of which domain a mailbox was made for is what stops it
     // doing the same store twice.
     $scheduler->registerLazy('reseller-mailbox-provisioning', 1440, fn () => $c->make(ResellerMailboxJob::class));
+
+    // Keeps a connected Meta Cloud API sending: exchanges the stored
+    // token for a fresh long-lived one inside the last week of its life.
+    // Silent no-op unless WhatsApp is ON, the Meta driver is chosen and a
+    // token is actually nearing expiry.
+    $scheduler->registerLazy('whatsapp-meta-token-refresh', 1440, fn () => $c->make(WhatsAppMetaTokenRefreshJob::class));
 
     // The one eager registration: daily-backup's cadence is settings-driven
     // (backup.frequency_hours, floored at one DAY — the 1-hour floor is how

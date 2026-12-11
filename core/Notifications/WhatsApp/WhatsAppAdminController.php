@@ -9,6 +9,7 @@ use CodeVault\Auth\AuthGuard;
 use CodeVault\Notifications\WhatsApp\WhatsAppBroadcast;
 use CodeVault\Request;
 use CodeVault\Response;
+use CodeVault\Session\SessionManager;
 use CodeVault\Staff\PermissionRegistry;
 use CodeVault\View;
 
@@ -21,6 +22,9 @@ use CodeVault\View;
  */
 final class WhatsAppAdminController
 {
+    /** Session flash key carrying the numbers a multi-number connect found. */
+    public const FLASH_NUMBERS = 'wa_meta_numbers';
+
     public function __construct(
         private readonly AuthGuard $guard,
         private readonly View $view,
@@ -28,7 +32,8 @@ final class WhatsAppAdminController
         private readonly WhatsAppNotifier $notifier,
         private readonly WhatsAppBroadcast $broadcast,
         private readonly AiSettings $aiSettings,
-        private readonly WhatsAppMetaConnect $metaConnect
+        private readonly WhatsAppMetaConnect $metaConnect,
+        private readonly SessionManager $session
     ) {
     }
 
@@ -44,6 +49,7 @@ final class WhatsAppAdminController
             'flashMessage' => (string) ($request->query('wa_msg') ?? ''),
             'flashBroadcast' => $request->query('wa_bcast') === '1',
             'flashConnect' => (string) ($request->query('wa_connect') ?? ''),
+            'metaNumberChoices' => is_array($numbers = $this->session->pullFlash(self::FLASH_NUMBERS)) ? $numbers : [],
             'broadcastAudience' => (string) ($request->query('wa_aud') ?? ''),
             'broadcastSent' => (int) ($request->query('wa_sent') ?? 0),
             'broadcastSkipped' => (int) ($request->query('wa_skip') ?? 0),
@@ -54,6 +60,7 @@ final class WhatsAppAdminController
             'hasMetaAppSecret' => $this->settings->metaAppSecret() !== '',
             'metaConfigId' => $this->settings->metaConfigId(),
             'metaConnectReady' => $this->settings->metaConnectReady(),
+            'metaAppPreset' => $this->settings->metaAppPreset(),
             'metaTokenExpires' => $this->settings->metaTokenExpiresAt(),
             'metaRedirectUri' => $this->metaConnect->redirectUri($request),
         ]);
@@ -90,6 +97,29 @@ final class WhatsAppAdminController
 
         $result = $this->metaConnect->handleCallback($request->query(), $this->metaConnect->redirectUri($request));
 
+        // A multi-number account: the numbers become one-click pick
+        // buttons on the page (never a "paste the ID" chore).
+        if (($result['status'] ?? '') === 'numbers' && isset($result['numbers']) && is_array($result['numbers'])) {
+            $this->session->flash(self::FLASH_NUMBERS, $result['numbers']);
+        }
+
+        return Response::redirect('/admin/whatsapp?wa_connect=' . $result['status'] . '&wa_msg=' . urlencode((string) $result['message']));
+    }
+
+    /**
+     * One click on a discovered WhatsApp number (offered as a button
+     * after a multi-number connect). The ID is re-verified against Meta
+     * before anything is saved.
+     */
+    public function chooseNumber(Request $request): Response
+    {
+        if ($denied = $this->requirePermission()) {
+            return $denied;
+        }
+
+        $result = $this->metaConnect->chooseNumber(trim((string) $request->input('phone_id', '')), $this->metaConnect->redirectUri($request));
+        $this->session->remove(self::FLASH_NUMBERS);
+
         return Response::redirect('/admin/whatsapp?wa_connect=' . $result['status'] . '&wa_msg=' . urlencode((string) $result['message']));
     }
 
@@ -101,6 +131,7 @@ final class WhatsAppAdminController
         }
 
         $this->metaConnect->disconnect();
+        $this->session->remove(self::FLASH_NUMBERS);
 
         return Response::redirect('/admin/whatsapp?wa_connect=removed&wa_msg=' . urlencode('Meta connection removed — the saved token and phone number were cleared. Connect again any time.'));
     }

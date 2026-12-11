@@ -93,10 +93,12 @@ final class WhatsAppMetaConnect
     /**
      * Completes the flow from the query array Facebook redirected back
      * with. Returns a small result map the controller turns into a
-     * flash: status ∈ connected|numbers|none|error, plus a human message.
+     * flash: status ∈ connected|numbers|none|error, plus a human message
+     * and — on the 'numbers' status — the discovered numbers themselves
+     * so the controller can offer one-click pick buttons.
      *
      * @param array<string, mixed> $query
-     * @return array{status: string, message: string, phoneId?: string}
+     * @return array{status: string, message: string, phoneId?: string, numbers?: list<array{id: string, display_phone_number: string, verified_name: string, code_verification_status: string}>, listed?: string}
      */
     public function handleCallback(array $query, string $redirectUri): array
     {
@@ -170,13 +172,14 @@ final class WhatsAppMetaConnect
             return ['status' => 'connected', 'message' => 'Connected! WhatsApp will send from ' . ($numbers[0]['display_phone_number'] ?: $numbers[0]['id']) . ' — flip "Enable WhatsApp notifications" and Save to go live.', 'phoneId' => $numbers[0]['id']];
         }
 
-        // Several numbers → list them; the admin picks one below.
+        // Several numbers → list them as one-click buttons; the admin
+        // picks one right from the flash card.
         $listed = [];
         foreach ($numbers as $n) {
             $listed[] = ($n['display_phone_number'] ?: $n['id']) . ' (ID ' . $n['id'] . ')';
         }
 
-        return ['status' => 'numbers', 'message' => 'Connected to Facebook — ' . count($numbers) . ' WhatsApp numbers were found: ' . implode('; ', $listed) . '. Paste the ID of the sender you want into the WhatsApp phone number ID field and Save.'];
+        return ['status' => 'numbers', 'message' => 'Connected to Facebook — ' . count($numbers) . ' WhatsApp numbers were found. Pick the sender below:', 'numbers' => $numbers, 'listed' => implode('; ', $listed)];
     }
 
     /**
@@ -213,6 +216,42 @@ final class WhatsAppMetaConnect
     public function disconnect(): void
     {
         $this->settings->clearMetaConnection();
+    }
+
+    /**
+     * Exchanges the current long-lived token for a FRESH long-lived one
+     * (Meta allows this any time while the old one is still valid), so a
+     * connected install never wakes up to a dead token. The phone number
+     * selection is untouched. Only sensible from the cron refresher — an
+     * explicit reconnect is the admin's own click.
+     *
+     * @return array{status: string, message: string}
+     */
+    public function refreshToken(): array
+    {
+        $token = $this->settings->metaAccessToken();
+        $secret = $this->settings->metaAppSecret();
+
+        if ($token === '' || $secret === '') {
+            return ['status' => 'skipped', 'message' => 'Nothing to refresh — no stored token or no app secret available.'];
+        }
+
+        $fresh = $this->tokenRequest([
+            'grant_type' => 'fb_exchange_token',
+            'client_id' => $this->settings->metaAppId(),
+            'client_secret' => $secret,
+            'fb_exchange_token' => $token,
+        ]);
+
+        if (!$fresh['ok']) {
+            // Keep the old token — it may still work until its own expiry;
+            // the admin's Reconnect button is the recovery path.
+            return ['status' => 'error', 'message' => $fresh['error']];
+        }
+
+        $this->settings->saveMetaConnection($fresh['token'], time() + $fresh['expiresIn'], null);
+
+        return ['status' => 'refreshed', 'message' => 'Meta access token renewed — valid until ' . date('j M Y', time() + $fresh['expiresIn']) . '.'];
     }
 
     /**
