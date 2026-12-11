@@ -13,6 +13,7 @@ $router->get('/admin/whatsapp', [WhatsAppAdminController::class, 'index']);
 $router->post('/admin/whatsapp', [WhatsAppAdminController::class, 'save']);
 $router->get('/admin/whatsapp/connect', [WhatsAppAdminController::class, 'connect']);
 $router->get('/admin/whatsapp/callback', [WhatsAppAdminController::class, 'callback']);
+$router->post('/admin/whatsapp/choose-number', [WhatsAppAdminController::class, 'chooseNumber']);
 $router->post('/admin/whatsapp/disconnect', [WhatsAppAdminController::class, 'disconnect']);
 $router->post('/admin/whatsapp/test', [WhatsAppAdminController::class, 'test']);
 $router->post('/admin/whatsapp/broadcast', [WhatsAppAdminController::class, 'broadcast']);

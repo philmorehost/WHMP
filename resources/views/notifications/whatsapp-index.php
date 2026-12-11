@@ -30,8 +30,10 @@ use CodeVault\Notifications\WhatsApp\WhatsAppBroadcast;
 /** @var bool $hasMetaAppSecret */
 /** @var string $metaConfigId */
 /** @var bool $metaConnectReady */
+/** @var bool $metaAppPreset */
 /** @var int $metaTokenExpires */
 /** @var string $metaRedirectUri */
+/** @var array<int, array{id: string, display_phone_number: string, verified_name: string, code_verification_status: string}> $metaNumberChoices */
 ?>
 <div class="cv-card" style="margin-bottom:var(--cv-space-4);">
     <h1 class="cv-card__title">💬 WhatsApp Alerts</h1>
@@ -216,12 +218,26 @@ use CodeVault\Notifications\WhatsApp\WhatsAppBroadcast;
         <div id="wa-provider-meta_cloud" class="wa-provider"<?= $driver === 'meta_cloud' ? '' : ' style="display:none;"' ?>>
             <h3 style="margin:var(--cv-space-3) 0;">Meta WhatsApp Cloud API</h3>
 
-            <div class="cv-alert cv-alert--info" style="margin-bottom:var(--cv-space-3);">
-                <?php if ($metaConnectReady): ?>
-                    <strong>⚡ One-click connect</strong> — your Meta app is linked. Click the button, grant access in the
-                    Facebook window, and the token <em>and</em> your WhatsApp phone number are discovered and saved automatically.
+            <?php if ($metaNumberChoices !== []): ?>
+                <div class="cv-alert cv-alert--info" style="margin-bottom:var(--cv-space-3);">
+                    <strong>Pick the WhatsApp number to send from</strong> — one click, verified and saved:
+                    <?php foreach ($metaNumberChoices as $choice): ?>
+                        <form method="post" action="/admin/whatsapp/choose-number" style="display:inline-block;margin:8px 8px 0 0;">
+                            <?= csrf_field() ?>
+                            <input type="hidden" name="phone_id" value="<?= e((string) ($choice['id'] ?? '')) ?>">
+                            <button class="cv-btn cv-btn--secondary" type="submit">Use <?= e((string) (($choice['display_phone_number'] ?? '') ?: ($choice['id'] ?? ''))) ?></button>
+                        </form>
+                    <?php endforeach; ?>
+                </div>
+            <?php endif; ?>
+
+            <?php if ($metaAppPreset): ?>
+                <div class="cv-alert cv-alert--success" style="margin-bottom:var(--cv-space-3);">
+                    <strong>✓ Meta app pre-configured on this server</strong> — no keys to paste, no dashboard setup.
+                    Click the button and accept Facebook's permissions screen; your WhatsApp phone number is
+                    detected and saved automatically.
                     <?php if ($metaTokenExpires > 0): ?>
-                        <p style="margin:var(--cv-space-2) 0;">✓ <strong>Connected</strong> — access token valid until <?= date('j M Y', $metaTokenExpires) ?>. When it nears expiry (or Meta ever rejects it), reconnect here in one click.</p>
+                        <p style="margin:var(--cv-space-2) 0;">✓ <strong>Connected</strong> — access token valid until <?= date('j M Y', $metaTokenExpires) ?>. It renews itself automatically before expiry, so this stays connected.</p>
                     <?php elseif ($hasMetaToken): ?>
                         <p style="margin:var(--cv-space-2) 0;">✓ <strong>Connected</strong> — a token is saved (expiry unknown; reconnect to refresh it).</p>
                     <?php else: ?>
@@ -236,57 +252,90 @@ use CodeVault\Notifications\WhatsApp\WhatsAppBroadcast;
                             </form>
                         <?php endif; ?>
                     </div>
-                <?php else: ?>
-                    <strong>⚡ One-click connect</strong> — three quick steps on Meta's site (do them once, ≈3 minutes),
-                    then this page connects everything in one click:
-                    <ol style="margin:var(--cv-space-2) 0 0;padding-left:1.4rem;line-height:1.8;">
-                        <li>
-                            Create a <strong>Business</strong>-type app at
-                            <a href="https://developers.facebook.com/apps" target="_blank" rel="noopener">developers.facebook.com/apps</a>
-                            and add the <strong>WhatsApp</strong> product to it (App Dashboard → Add Product).
-                        </li>
-                        <li>
-                            In the same app open <strong>Facebook Login for Business → Settings</strong>, click
-                            <strong>Create configuration</strong>, add the permissions
-                            <code>whatsapp_business_messaging</code>, <code>whatsapp_business_management</code> and
-                            <code>business_management</code>, and copy the <strong>Config ID</strong>.
-                        </li>
-                        <li>
-                            Copy the <strong>App ID</strong> and <strong>App Secret</strong> (App Settings → Basic).
-                            Paste all three into the fields below, and add the callback URL
-                            <input class="cv-input" type="text" value="<?= e($metaRedirectUri) ?>" readonly style="max-width:34rem;margin:6px 0;font-family:monospace;font-size:var(--cv-text-xs);">
-                            as a <strong>Valid OAuth Redirect URI</strong> on that same configuration screen.
-                        </li>
-                    </ol>
-                    <p style="margin:var(--cv-space-2) 0 0;">Save the form — the blue <strong>Connect with Facebook</strong> button appears right here. Works immediately for your own account; Meta may later ask for business verification before high-volume sending (their rule for every WhatsApp sender).</p>
-                <?php endif; ?>
-            </div>
+                </div>
+            <?php else: ?>
+                <div class="cv-alert cv-alert--info" style="margin-bottom:var(--cv-space-3);">
+                    <?php if ($metaConnectReady): ?>
+                        <strong>⚡ One-click connect</strong> — your Meta app is linked. Click the button, grant access in the
+                        Facebook window, and the token <em>and</em> your WhatsApp phone number are discovered and saved automatically.
+                        <?php if ($metaTokenExpires > 0): ?>
+                            <p style="margin:var(--cv-space-2) 0;">✓ <strong>Connected</strong> — access token valid until <?= date('j M Y', $metaTokenExpires) ?>. When it nears expiry (or Meta ever rejects it), reconnect here in one click.</p>
+                        <?php elseif ($hasMetaToken): ?>
+                            <p style="margin:var(--cv-space-2) 0;">✓ <strong>Connected</strong> — a token is saved (expiry unknown; reconnect to refresh it).</p>
+                        <?php else: ?>
+                            <p style="margin:var(--cv-space-2) 0;">Not connected yet — click below and accept Facebook's grant screen.</p>
+                        <?php endif; ?>
+                        <div style="display:flex;gap:var(--cv-space-3);align-items:center;flex-wrap:wrap;margin:var(--cv-space-2) 0 0;">
+                            <a class="cv-btn" href="/admin/whatsapp/connect">🔗 <?= $hasMetaToken ? 'Reconnect with Facebook' : 'Connect with Facebook' ?></a>
+                            <?php if ($hasMetaToken): ?>
+                                <form method="post" action="/admin/whatsapp/disconnect" data-confirm="Remove the saved Meta connection (token and phone number)?">
+                                    <?= csrf_field() ?>
+                                    <button class="cv-btn cv-btn--secondary" type="submit">Disconnect</button>
+                                </form>
+                            <?php endif; ?>
+                        </div>
+                    <?php else: ?>
+                        <strong>⚡ One-click connect</strong> — three quick steps on Meta's site (do them once, ≈3 minutes),
+                        then this page connects everything in one click:
+                        <ol style="margin:var(--cv-space-2) 0 0;padding-left:1.4rem;line-height:1.8;">
+                            <li>
+                                Create a <strong>Business</strong>-type app at
+                                <a href="https://developers.facebook.com/apps" target="_blank" rel="noopener">developers.facebook.com/apps</a>
+                                and add the <strong>WhatsApp</strong> product to it (App Dashboard → Add Product).
+                            </li>
+                            <li>
+                                In the same app open <strong>Facebook Login for Business → Settings</strong>, click
+                                <strong>Create configuration</strong>, add the permissions
+                                <code>whatsapp_business_messaging</code>, <code>whatsapp_business_management</code> and
+                                <code>business_management</code>, and copy the <strong>Config ID</strong>.
+                            </li>
+                            <li>
+                                Copy the <strong>App ID</strong> and <strong>App Secret</strong> (App Settings → Basic).
+                                Paste all three into the Advanced section below, and add the callback URL
+                                <input class="cv-input" type="text" value="<?= e($metaRedirectUri) ?>" readonly style="max-width:34rem;margin:6px 0;font-family:monospace;font-size:var(--cv-text-xs);">
+                                as a <strong>Valid OAuth Redirect URI</strong> on that same configuration screen.
+                            </li>
+                        </ol>
+                        <p style="margin:var(--cv-space-2) 0 0;">Save the form — the blue <strong>Connect with Facebook</strong> button appears right here. Works immediately for your own account; Meta may later ask for business verification before high-volume sending (their rule for every WhatsApp sender).</p>
+                    <?php endif; ?>
+                </div>
+            <?php endif; ?>
 
-            <div class="cv-field">
-                <label class="cv-label">Meta App ID</label>
-                <input class="cv-input" type="text" name="meta_app_id" value="<?= e($metaAppId) ?>" placeholder="1234567890123456 (App Settings → Basic)">
-            </div>
-            <div class="cv-field">
-                <label class="cv-label">Meta App Secret</label>
-                <input class="cv-input" type="password" name="meta_app_secret" value="" placeholder="<?= $hasMetaAppSecret ? '••••••••  (leave blank to keep the saved one)' : 'from App Settings → Basic' ?>">
-            </div>
-            <div class="cv-field">
-                <label class="cv-label">Facebook Login for Business Config ID</label>
-                <input class="cv-input" type="text" name="meta_config_id" value="<?= e($metaConfigId) ?>" placeholder="123456789012345 (Facebook Login for Business → Settings)">
-            </div>
+            <details style="margin-top:var(--cv-space-2);">
+                <summary style="cursor:pointer;font-weight:600;">Advanced — use your own Meta app or paste a token manually</summary>
+                <div style="margin-top:var(--cv-space-2);">
+                    <?php if ($metaAppPreset): ?>
+                        <p style="color:var(--cv-text-secondary);font-size:var(--cv-text-xs);margin:0 0 var(--cv-space-2);">
+                            The server's pre-configured Meta app is used until you save your own values here.
+                        </p>
+                    <?php endif; ?>
+                    <div class="cv-field">
+                        <label class="cv-label">Meta App ID</label>
+                        <input class="cv-input" type="text" name="meta_app_id" value="<?= e($metaAppId) ?>" placeholder="1234567890123456 (App Settings → Basic)">
+                    </div>
+                    <div class="cv-field">
+                        <label class="cv-label">Meta App Secret</label>
+                        <input class="cv-input" type="password" name="meta_app_secret" value="" placeholder="<?= $hasMetaAppSecret ? '••••••••  (leave blank to keep the saved one)' : 'from App Settings → Basic' ?>">
+                    </div>
+                    <div class="cv-field">
+                        <label class="cv-label">Facebook Login for Business Config ID</label>
+                        <input class="cv-input" type="text" name="meta_config_id" value="<?= e($metaConfigId) ?>" placeholder="123456789012345 (Facebook Login for Business → Settings)">
+                    </div>
 
-            <p style="color:var(--cv-text-secondary);font-size:var(--cv-text-xs);margin:var(--cv-space-3) 0 var(--cv-space-2);">
-                <strong>Manual paste (alternative)</strong> — Connect above fills both of these automatically; you only need them if
-                you prefer minting a System User token by hand:
-            </p>
-            <div class="cv-field">
-                <label class="cv-label">Access token</label>
-                <input class="cv-input" type="password" name="meta_token" value="" placeholder="<?= $hasMetaToken ? '••••••••  (leave blank to keep the saved one)' : 'paste the token from Business Settings → System Users' ?>">
-            </div>
-            <div class="cv-field">
-                <label class="cv-label">WhatsApp phone number ID</label>
-                <input class="cv-input" type="text" name="meta_phone_id" value="<?= e($metaPhoneNumberId) ?>" placeholder="123456789012345 (Meta → WhatsApp → API Setup)">
-            </div>
+                    <p style="color:var(--cv-text-secondary);font-size:var(--cv-text-xs);margin:var(--cv-space-3) 0 var(--cv-space-2);">
+                        <strong>Manual paste (alternative)</strong> — Connect fills both of these automatically; you only need them if
+                        you prefer minting a System User token by hand:
+                    </p>
+                    <div class="cv-field">
+                        <label class="cv-label">Access token</label>
+                        <input class="cv-input" type="password" name="meta_token" value="" placeholder="<?= $hasMetaToken ? '••••••••  (leave blank to keep the saved one)' : 'paste the token from Business Settings → System Users' ?>">
+                    </div>
+                    <div class="cv-field">
+                        <label class="cv-label">WhatsApp phone number ID</label>
+                        <input class="cv-input" type="text" name="meta_phone_id" value="<?= e($metaPhoneNumberId) ?>" placeholder="123456789012345 (Meta → WhatsApp → API Setup)">
+                    </div>
+                </div>
+            </details>
         </div>
 
         <div id="wa-provider-twilio" class="wa-provider"<?= $driver === 'twilio' ? '' : ' style="display:none;"' ?>>

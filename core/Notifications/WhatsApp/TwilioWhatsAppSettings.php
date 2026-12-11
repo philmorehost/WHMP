@@ -86,22 +86,49 @@ final class TwilioWhatsAppSettings
     /**
      * Facebook App ID + App Secret + Login-for-Business config ID — the
      * three values the one-click "Connect with Facebook" flow needs
-     * before it can open Meta's grant dialog. All belong to the admin's
-     * OWN Meta app (created free in the developer dashboard).
+     * before it can open Meta's grant dialog. They come from either the
+     * settings rows (an admin who connected their OWN Meta app) or —
+     * prefilled, no typing at all — from the server's .env, which the
+     * hosting provider configures once per server:
+     *
+     *   WHATSAPP_META_APP_ID, WHATSAPP_META_APP_SECRET,
+     *   WHATSAPP_META_CONFIG_ID
+     *
+     * A saved settings row always wins over the env preset, so an admin
+     * can still swap in their own app on a preset server.
      */
     public function metaAppId(): string
     {
-        return trim((string) $this->raw(self::KEY_META_APP_ID));
+        return $this->raw(self::KEY_META_APP_ID) !== '' ? trim((string) $this->raw(self::KEY_META_APP_ID)) : $this->envFallback(self::ENV_META_APP_ID);
     }
 
     public function metaAppSecret(): string
     {
-        return trim((string) $this->raw(self::KEY_META_APP_SECRET));
+        return $this->raw(self::KEY_META_APP_SECRET) !== '' ? trim((string) $this->raw(self::KEY_META_APP_SECRET)) : $this->envFallback(self::ENV_META_APP_SECRET);
     }
 
     public function metaConfigId(): string
     {
-        return trim((string) $this->raw(self::KEY_META_CONFIG_ID));
+        return $this->raw(self::KEY_META_CONFIG_ID) !== '' ? trim((string) $this->raw(self::KEY_META_CONFIG_ID)) : $this->envFallback(self::ENV_META_CONFIG_ID);
+    }
+
+    /** All three Meta app values come from the server env — no form fields needed. */
+    public function metaAppPreset(): bool
+    {
+        return $this->envFallback(self::ENV_META_APP_ID) !== ''
+            && $this->envFallback(self::ENV_META_APP_SECRET) !== ''
+            && $this->envFallback(self::ENV_META_CONFIG_ID) !== '';
+    }
+
+    private const ENV_META_APP_ID = 'WHATSAPP_META_APP_ID';
+    private const ENV_META_APP_SECRET = 'WHATSAPP_META_APP_SECRET';
+    private const ENV_META_CONFIG_ID = 'WHATSAPP_META_CONFIG_ID';
+
+    private function envFallback(string $key): string
+    {
+        $value = $_ENV[$key] ?? getenv($key);
+
+        return is_string($value) ? trim($value) : '';
     }
 
     public function metaConnectReady(): bool
