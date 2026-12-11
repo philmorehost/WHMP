@@ -142,8 +142,12 @@ final class WhatsAppAdminController
         $content = $this->view->render('notifications.whatsapp-index', [
             'enabled' => $this->settings->enabled(),
             'isConfigured' => $this->settings->isConfigured(),
+            'driver' => $this->settings->driver(),
             'accountSid' => $this->settings->accountSid(),
             'hasToken' => $this->settings->authToken() !== '',
+            'hasMetaToken' => $this->settings->metaAccessToken() !== '',
+            'hasTermiiKey' => $this->settings->termiiApiKey() !== '',
+            'metaPhoneNumberId' => $this->settings->metaPhoneNumberId(),
             'fromNumber' => $this->settings->fromNumber(),
             'adminNumbers' => implode(', ', $this->settings->adminNumbers()),
             'defaultCountryCode' => $this->settings->defaultCountryCode(),

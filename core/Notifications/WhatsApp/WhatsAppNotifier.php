@@ -25,7 +25,7 @@ final class WhatsAppNotifier
 
     public function __construct(
         private readonly TwilioWhatsAppSettings $settings,
-        private readonly TwilioWhatsAppSender $sender,
+        private readonly WhatsAppTransport $sender,
         private readonly Database $db,
         private readonly SettingsRepository $settingsRepository
     ) {

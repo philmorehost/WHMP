@@ -37,7 +37,10 @@ use CodeVault\Billing\CurrencySelection;
 use CodeVault\Localization\LanguageRepository;
 use CodeVault\Notifications\DiscordNotificationModule;
 use CodeVault\Notifications\NotificationDispatcher;
+use CodeVault\Notifications\WhatsApp\TwilioWhatsAppSettings;
 use CodeVault\Notifications\WhatsApp\WhatsAppNotifier;
+use CodeVault\Notifications\WhatsApp\WhatsAppTransport;
+use CodeVault\Notifications\WhatsApp\WhatsAppTransportFactory;
 use CodeVault\Localization\LocalizationService;
 use CodeVault\Localization\TranslationOverrideRepository;
 use CodeVault\Billing\CurrencyService;
@@ -124,6 +127,7 @@ use CodeVault\Modules\RegistrarModule;
 use CodeVault\Provisioning\ServerGroupRepository;
 use CodeVault\Provisioning\ServerRepository;
 use CodeVault\Queue\QueueInterface;
+use CodeVault\Queue\DatabaseQueue;
 use CodeVault\Queue\RedisQueue;
 use CodeVault\Queue\SyncQueue;
 use CodeVault\Security\AccountLockRepository;
@@ -998,7 +1002,21 @@ class Kernel
                 }
             }
 
+            // Shared-hosting option: jobs land in the queue_jobs table (web
+            // requests only INSERT) and bin/cron.php drains them under its
+            // overlap lock. Recommended with QUEUE_CRON_DRAIN=1 in .env.
+            if ($config->env('QUEUE_DRIVER', 'sync') === 'database') {
+                return new DatabaseQueue($c->make(Database::class));
+            }
+
             return new SyncQueue();
+        });
+
+        // WhatsApp transport — resolved per request from the admin-chosen
+        // provider (twilio / meta_cloud / termii); the rest of the module
+        // never learns which one it talks to.
+        $this->container->singleton(WhatsAppTransport::class, function (Container $c) {
+            return $c->make(WhatsAppTransportFactory::class)->make($c->make(TwilioWhatsAppSettings::class));
         });
 
         $this->container->singleton(Cache::class, function (Container $c) {

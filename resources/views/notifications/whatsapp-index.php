@@ -4,8 +4,12 @@ use CodeVault\Notifications\WhatsApp\WhatsAppBroadcast;
 
 /** @var bool $enabled */
 /** @var bool $isConfigured */
+/** @var string $driver */
 /** @var string $accountSid */
 /** @var bool $hasToken */
+/** @var bool $hasMetaToken */
+/** @var bool $hasTermiiKey */
+/** @var string $metaPhoneNumberId */
 /** @var string $fromNumber */
 /** @var string $adminNumbers */
 /** @var string $defaultCountryCode */
@@ -83,7 +87,7 @@ use CodeVault\Notifications\WhatsApp\WhatsAppBroadcast;
 </div>
 
 <div class="cv-card" style="margin-bottom:var(--cv-space-4);">
-    <h2 class="cv-card__title">Set up in five steps (free Sandbox first)</h2>
+    <h2 class="cv-card__title">Set up in five steps (Twilio shown; Termii is quicker — see below)</h2>
     <ol style="color:var(--cv-text-secondary);line-height:1.9;">
         <li>
             <strong>Create a Twilio account</strong> at <strong>console.twilio.com</strong> (free trial credit included).
@@ -115,6 +119,15 @@ use CodeVault\Notifications\WhatsApp\WhatsAppBroadcast;
             clients need NOT join anything once you use a registered sender.
         </li>
     </ol>
+    <div class="cv-alert cv-alert--success" style="margin-top:var(--cv-space-3);">
+        <strong>Using Termii instead (recommended for Nigeria — no sandbox needed):</strong>
+        ① Sign up at <strong>termii.com</strong> and fund your wallet in Naira (pay-as-you-go).
+        ② Copy your <strong>API Key</strong> (Dashboard → Settings) into the API Key field.
+        ③ On Termii's WhatsApp product, register your WhatsApp device — then enter that <strong>device name</strong>
+        as the WhatsApp sender (e.g. <code>MyHostWA</code>).
+        ④ Pick <strong>Termii</strong> as the provider above, save, and click <strong>Send test WhatsApp</strong>.
+        The five Twilio steps below are only for Twilio/Sandbox setups.
+    </div>
     <div class="cv-alert cv-alert--warning" style="margin-top:var(--cv-space-3);">
         <strong>About Meta's 24-hour rule:</strong> WhatsApp lets a business send free-form messages only within
         24 hours of the contact's last message to you. Outside that window Twilio requires approved
@@ -178,22 +191,56 @@ use CodeVault\Notifications\WhatsApp\WhatsAppBroadcast;
     <form method="post" action="/admin/whatsapp">
         <?= csrf_field() ?>
         <div class="cv-field">
+            <label class="cv-label">Provider</label>
+            <select class="cv-select" name="driver" id="wa-driver" style="max-width:32rem;" onchange="waToggleProviders()">
+                <option value="termii" <?= $driver === 'termii' ? 'selected' : '' ?>>Termii — Nigerian, pay-as-you-go in Naira, easiest setup (recommended)</option>
+                <option value="meta_cloud" <?= $driver === 'meta_cloud' ? 'selected' : '' ?>>Meta WhatsApp Cloud API — official, pay per conversation directly with Meta</option>
+                <option value="twilio" <?= $driver === 'twilio' ? 'selected' : '' ?>>Twilio — global, credit-card billing</option>
+            </select>
+        </div>
+        <div class="cv-field">
             <label class="cv-label" style="display:flex;align-items:center;gap:var(--cv-space-2);font-weight:700;cursor:pointer;">
                 <input type="checkbox" name="enabled" value="1" <?= $enabled ? 'checked' : '' ?> style="width:auto;">
                 Enable WhatsApp notifications (master switch)
             </label>
         </div>
-        <div class="cv-field">
-            <label class="cv-label">Twilio Account SID</label>
-            <input class="cv-input" type="text" name="account_sid" value="<?= e($accountSid) ?>" placeholder="ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx">
+
+        <div id="wa-provider-termii" class="wa-provider">
+            <h3 style="margin:var(--cv-space-3) 0;">Termii</h3>
+            <div class="cv-field">
+                <label class="cv-label">Termii API Key</label>
+                <input class="cv-input" type="password" name="termii_api_key" value="" placeholder="<?= $hasTermiiKey ? '••••••••  (leave blank to keep the saved one)' : 'paste your API key from accounts.termii.com' ?>">
+                <p style="color:var(--cv-text-secondary);font-size:var(--cv-text-xs);">Termii → Dashboard → Settings → API Key. Wallet-funded in Naira; WhatsApp messages bill per conversation.</p>
+            </div>
         </div>
-        <div class="cv-field">
-            <label class="cv-label">Twilio Auth Token</label>
-            <input class="cv-input" type="password" name="auth_token" value="" placeholder="<?= $hasToken ? '••••••••  (leave blank to keep the saved one)' : 'your Twilio Auth Token' ?>">
+
+        <div id="wa-provider-meta_cloud" class="wa-provider">
+            <h3 style="margin:var(--cv-space-3) 0;">Meta WhatsApp Cloud API</h3>
+            <div class="cv-field">
+                <label class="cv-label">Access token (permanent System User token)</label>
+                <input class="cv-input" type="password" name="meta_token" value="" placeholder="<?= $hasMetaToken ? '••••••••  (leave blank to keep the saved one)' : 'paste the token from Business Settings → System Users' ?>">
+            </div>
+            <div class="cv-field">
+                <label class="cv-label">WhatsApp phone number ID</label>
+                <input class="cv-input" type="text" name="meta_phone_id" value="<?= e($metaPhoneNumberId) ?>" placeholder="123456789012345 (Meta → WhatsApp → API Setup)">
+            </div>
         </div>
+
+        <div id="wa-provider-twilio" class="wa-provider">
+            <h3 style="margin:var(--cv-space-3) 0;">Twilio</h3>
+            <div class="cv-field">
+                <label class="cv-label">Twilio Account SID</label>
+                <input class="cv-input" type="text" name="account_sid" value="<?= e($accountSid) ?>" placeholder="ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx">
+            </div>
+            <div class="cv-field">
+                <label class="cv-label">Twilio Auth Token</label>
+                <input class="cv-input" type="password" name="auth_token" value="" placeholder="<?= $hasToken ? '••••••••  (leave blank to keep the saved one)' : 'your Twilio Auth Token' ?>">
+            </div>
+        </div>
+
         <div class="cv-field">
-            <label class="cv-label">WhatsApp sender number (your Twilio WhatsApp number)</label>
-            <input class="cv-input" type="text" name="from_number" value="<?= e($fromNumber) ?>" placeholder="+15551234567">
+            <label class="cv-label">WhatsApp sender — Twilio/Meta: the number · Termii: the device name</label>
+            <input class="cv-input" type="text" name="from_number" value="<?= e($fromNumber) ?>" placeholder="+15551234567 (Twilio/Meta) · e.g. MyHostWA (Termii device name)">
         </div>
         <div class="cv-field">
             <label class="cv-label">Admin alert numbers (comma-separated)</label>
