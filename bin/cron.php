@@ -53,6 +53,7 @@ use CodeVault\Backup\BackupCronJob;
 use CodeVault\Cart\AbandonedCartJob;
 use CodeVault\Config;
 use CodeVault\Queue\QueueInterface;
+use CodeVault\Queue\DatabaseQueue;
 use CodeVault\Queue\RedisQueue;
 use CodeVault\Queue\Worker;
 use CodeVault\Billing\AutoChargeJob;
@@ -266,7 +267,11 @@ if ($kernel->container->make(Config::class)->env('QUEUE_CRON_DRAIN', '0') === '1
     /** @var QueueInterface $queue */
     $queue = $kernel->container->make(QueueInterface::class);
 
-    if ($queue instanceof RedisQueue) {
+    // Both durable drivers drain here: Redis (with bin/queue-worker.php as
+    // the dedicated alternative) and the database queue (the shared-hosting
+    // path — there IS no dedicated worker on such hosts, so draining is the
+    // whole point). The sync queue has nothing stored; leave it alone.
+    if ($queue instanceof RedisQueue || $queue instanceof DatabaseQueue) {
         $drained = (new Worker($queue, 'default'))->run(25);
         fwrite($out, sprintf("[%s] default queue drained %d job(s)\n", date('Y-m-d H:i:s'), $drained));
     }

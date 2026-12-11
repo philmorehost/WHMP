@@ -18,7 +18,7 @@ use Throwable;
  * leaves a human-readable reason in lastError() — senders are best-effort
  * and must never break the billing flow that triggered them.
  */
-final class TwilioWhatsAppSender
+final class TwilioWhatsAppSender implements WhatsAppTransport
 {
     private ?string $lastError = null;
 
