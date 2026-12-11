@@ -22,7 +22,6 @@ final class WhatsAppTransportFactory
     {
         return match ($settings->driver()) {
             'meta_cloud' => new MetaCloudWhatsAppSender($this->http, $settings),
-            'termii' => new TermiiWhatsAppSender($this->http, $settings),
             default => new TwilioWhatsAppSender($this->http, $settings),
         };
     }

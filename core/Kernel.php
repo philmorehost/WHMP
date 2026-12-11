@@ -1013,7 +1013,7 @@ class Kernel
         });
 
         // WhatsApp transport — resolved per request from the admin-chosen
-        // provider (twilio / meta_cloud / termii); the rest of the module
+        // provider (twilio / meta_cloud); the rest of the module
         // never learns which one it talks to.
         $this->container->singleton(WhatsAppTransport::class, function (Container $c) {
             return $c->make(WhatsAppTransportFactory::class)->make($c->make(TwilioWhatsAppSettings::class));
