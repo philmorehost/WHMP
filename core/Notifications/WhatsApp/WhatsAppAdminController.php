@@ -13,10 +13,11 @@ use CodeVault\Staff\PermissionRegistry;
 use CodeVault\View;
 
 /**
- * Admin management for the Twilio WhatsApp notification module: the master
- * ON/OFF toggle, Twilio credentials, recipients (clients' saved numbers +
- * admin alert numbers), per-event toggles, and a send-test button that
- * proves the credentials end to end.
+ * Admin management for the WhatsApp notification module: the master
+ * ON/OFF toggle, provider credentials (Meta Cloud API via the one-click
+ * "Connect with Facebook" flow or pasted Twilio credentials), recipients
+ * (clients' saved numbers + admin alert numbers), per-event toggles, and
+ * a send-test button that proves the credentials end to end.
  */
 final class WhatsAppAdminController
 {
@@ -26,7 +27,8 @@ final class WhatsAppAdminController
         private readonly TwilioWhatsAppSettings $settings,
         private readonly WhatsAppNotifier $notifier,
         private readonly WhatsAppBroadcast $broadcast,
-        private readonly AiSettings $aiSettings
+        private readonly AiSettings $aiSettings,
+        private readonly WhatsAppMetaConnect $metaConnect
     ) {
     }
 
@@ -41,13 +43,66 @@ final class WhatsAppAdminController
             'flashTest' => $request->query('wa_test'),
             'flashMessage' => (string) ($request->query('wa_msg') ?? ''),
             'flashBroadcast' => $request->query('wa_bcast') === '1',
+            'flashConnect' => (string) ($request->query('wa_connect') ?? ''),
             'broadcastAudience' => (string) ($request->query('wa_aud') ?? ''),
             'broadcastSent' => (int) ($request->query('wa_sent') ?? 0),
             'broadcastSkipped' => (int) ($request->query('wa_skip') ?? 0),
             'broadcastFailed' => (int) ($request->query('wa_fail') ?? 0),
             'audienceCounts' => $this->broadcast->audienceCounts(),
             'aiReady' => $this->aiSettings->hasKey() && $this->aiSettings->isFeatureEnabled('whatsapp_copilot'),
+            'metaAppId' => $this->settings->metaAppId(),
+            'hasMetaAppSecret' => $this->settings->metaAppSecret() !== '',
+            'metaConfigId' => $this->settings->metaConfigId(),
+            'metaConnectReady' => $this->settings->metaConnectReady(),
+            'metaTokenExpires' => $this->settings->metaTokenExpiresAt(),
+            'metaRedirectUri' => $this->metaConnect->redirectUri($request),
         ]);
+    }
+
+    /**
+     * Opens Meta's grant dialog (Facebook Login for Business). The admin
+     * clicks one button; Meta asks for consent; the callback below does
+     * everything else automatically.
+     */
+    public function connect(Request $request): Response
+    {
+        if ($denied = $this->requirePermission()) {
+            return $denied;
+        }
+
+        if (!$this->settings->metaConnectReady()) {
+            return Response::redirect('/admin/whatsapp?wa_connect=error&wa_msg=' . urlencode('Save the Meta App ID, App Secret and Config ID in the Connect card first — then the Connect button can open Facebook.'));
+        }
+
+        return $this->metaConnect->begin($request);
+    }
+
+    /**
+     * Facebook redirects back here after the grant dialog. Exchanges the
+     * code for a long-lived token, discovers the WhatsApp phone numbers
+     * on the account, and saves everything the module needs.
+     */
+    public function callback(Request $request): Response
+    {
+        if ($denied = $this->requirePermission()) {
+            return $denied;
+        }
+
+        $result = $this->metaConnect->handleCallback($request->query(), $this->metaConnect->redirectUri($request));
+
+        return Response::redirect('/admin/whatsapp?wa_connect=' . $result['status'] . '&wa_msg=' . urlencode((string) $result['message']));
+    }
+
+    /** Forgets the Meta connection (token, expiry, phone number ID). */
+    public function disconnect(Request $request): Response
+    {
+        if ($denied = $this->requirePermission()) {
+            return $denied;
+        }
+
+        $this->metaConnect->disconnect();
+
+        return Response::redirect('/admin/whatsapp?wa_connect=removed&wa_msg=' . urlencode('Meta connection removed — the saved token and phone number were cleared. Connect again any time.'));
     }
 
     public function save(Request $request): Response
