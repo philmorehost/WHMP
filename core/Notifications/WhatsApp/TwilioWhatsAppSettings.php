@@ -39,6 +39,7 @@ final class TwilioWhatsAppSettings
     private const KEY_DEFAULT_CC = 'whatsapp_default_country_code';
     private const KEY_NOTIFY_CLIENTS = 'whatsapp_notify_clients';
     private const KEY_NOTIFY_ADMINS = 'whatsapp_notify_admins';
+    private const KEY_TWILIO_CONTENT_SID = 'whatsapp_twilio_content_sid';
     private const KEY_META_TOKEN = 'whatsapp_meta_token';
     private const KEY_META_PHONE_ID = 'whatsapp_meta_phone_id';
     private const KEY_META_APP_ID = 'whatsapp_meta_app_id';
@@ -195,6 +196,21 @@ final class TwilioWhatsAppSettings
         return trim((string) $this->raw(self::KEY_FROM_NUMBER));
     }
 
+    /**
+     * Optional Twilio Content Template SID ("HX…") — an approved WhatsApp
+     * template. Since Meta's April-2025 policy (enforced by Twilio), a
+     * business-initiated message OUTSIDE the 24-hour customer-service
+     * window is rejected unless it is sent through a template (Twilio
+     * error 21654/63016). When this is set, WHMP sends every alert
+     * through it (the whole alert body rides as template variable 1),
+     * which is deliverable at any time; when blank, alerts go out as
+     * free-form messages that need an open window.
+     */
+    public function twilioContentSid(): string
+    {
+        return trim((string) $this->raw(self::KEY_TWILIO_CONTENT_SID));
+    }
+
     /** @return array<int, string> admin alert recipients, split on commas */
     public function adminNumbers(): array
     {
@@ -314,6 +330,7 @@ final class TwilioWhatsAppSettings
             self::KEY_META_APP_SECRET => $metaAppSecret,
             self::KEY_META_CONFIG_ID => trim((string) ($inputs['meta_config_id'] ?? '')),
             self::KEY_FROM_NUMBER => trim((string) ($inputs['from_number'] ?? '')),
+            self::KEY_TWILIO_CONTENT_SID => trim((string) ($inputs['twilio_content_sid'] ?? '')),
             self::KEY_ADMIN_NUMBERS => trim((string) ($inputs['admin_numbers'] ?? '')),
             self::KEY_DEFAULT_CC => $cc,
             self::KEY_NOTIFY_CLIENTS => !empty($inputs['notify_clients']) ? '1' : '0',
@@ -332,7 +349,7 @@ final class TwilioWhatsAppSettings
     {
         if ($this->memo === null) {
             $this->memo = [];
-            foreach ([self::KEY_ENABLED, self::KEY_DRIVER, self::KEY_ACCOUNT_SID, self::KEY_AUTH_TOKEN, self::KEY_FROM_NUMBER, self::KEY_ADMIN_NUMBERS, self::KEY_DEFAULT_CC, self::KEY_META_TOKEN, self::KEY_META_PHONE_ID, self::KEY_META_APP_ID, self::KEY_META_APP_SECRET, self::KEY_META_CONFIG_ID, self::KEY_META_TOKEN_EXPIRES, self::KEY_NOTIFY_CLIENTS, self::KEY_NOTIFY_ADMINS, self::KEY_EVENTS] as $k) {
+            foreach ([self::KEY_ENABLED, self::KEY_DRIVER, self::KEY_ACCOUNT_SID, self::KEY_AUTH_TOKEN, self::KEY_FROM_NUMBER, self::KEY_TWILIO_CONTENT_SID, self::KEY_ADMIN_NUMBERS, self::KEY_DEFAULT_CC, self::KEY_META_TOKEN, self::KEY_META_PHONE_ID, self::KEY_META_APP_ID, self::KEY_META_APP_SECRET, self::KEY_META_CONFIG_ID, self::KEY_META_TOKEN_EXPIRES, self::KEY_NOTIFY_CLIENTS, self::KEY_NOTIFY_ADMINS, self::KEY_EVENTS] as $k) {
                 $this->memo[$k] = (string) ($this->settings->get($k, '') ?? '');
             }
         }
