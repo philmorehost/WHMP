@@ -22,6 +22,10 @@ final class WhatsAppTransportFactory
     {
         return match ($settings->driver()) {
             'meta_cloud' => new MetaCloudWhatsAppSender($this->http, $settings),
+            'telnyx' => new TelnyxWhatsAppSender($this->http, $settings),
+            'vonage' => new VonageWhatsAppSender($this->http, $settings),
+            'infobip' => new InfobipWhatsAppSender($this->http, $settings),
+            // 'twilio' and anything unknown — the default integration.
             default => new TwilioWhatsAppSender($this->http, $settings),
         };
     }

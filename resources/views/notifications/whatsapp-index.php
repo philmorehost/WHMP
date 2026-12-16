@@ -8,6 +8,11 @@ use CodeVault\Notifications\WhatsApp\WhatsAppBroadcast;
 /** @var string $accountSid */
 /** @var bool $hasToken */
 /** @var string $twilioContentSid */
+/** @var bool $hasTelnyxApiKey */
+/** @var string $vonageApiKey */
+/** @var bool $hasVonageApiSecret */
+/** @var bool $hasInfobipApiKey */
+/** @var string $infobipBaseUrl */
 /** @var bool $hasMetaToken */
 /** @var string $metaPhoneNumberId */
 /** @var string $fromNumber */
@@ -103,55 +108,6 @@ use CodeVault\Notifications\WhatsApp\WhatsAppBroadcast;
 </div>
 
 <div class="cv-card" style="margin-bottom:var(--cv-space-4);">
-    <h2 class="cv-card__title">Set up — Twilio in five steps</h2>
-    <div class="cv-alert cv-alert--info" style="margin-bottom:var(--cv-space-3);">
-        <strong>Using Meta Cloud API?</strong> Skip this card entirely: select <strong>Meta WhatsApp Cloud API</strong>
-        under Provider in the settings form below and follow the <strong>⚡ One-click connect</strong> card inside it —
-        it walks you through Meta's side in three small steps and then connects the token and phone number in one click.
-    </div>
-    <ol style="color:var(--cv-text-secondary);line-height:1.9;">
-        <li>
-            <strong>Create a Twilio account</strong> at <strong>console.twilio.com</strong> (free trial credit included).
-            On the dashboard home page, copy your <strong>Account SID</strong> (<code>AC…</code>) and
-            <strong>Auth Token</strong> — both sit right under your account name.
-        </li>
-        <li>
-            <strong>Join the WhatsApp Sandbox</strong> (works immediately, free): Twilio Console →
-            <strong>Messaging → Try it out → Send a WhatsApp message</strong>. From your phone, send the code shown
-            there (e.g. <code>join yellow-zebra</code>) to the sandbox number <strong>+1 415 523 8886</strong> as a
-            WhatsApp message. Anyone who should receive test alerts must do this once — the sandbox can only talk
-            to phones that joined.
-        </li>
-        <li>
-            <strong>Save your credentials here</strong>: paste the Account SID and Auth Token below, set the
-            <strong>sender number</strong> to the sandbox number (+14155238886), tick
-            <strong>Enable WhatsApp notifications</strong>, add your phone under
-            <strong>Admin alert numbers</strong>, then click <strong>Save WhatsApp Settings</strong>.
-        </li>
-        <li>
-            <strong>Prove it works</strong>: click <strong>📤 Send test WhatsApp</strong> — you should get the test
-            message on your phone within seconds. If not, the error shown tells you exactly what Twilio rejected
-            (wrong token, number not joined to the sandbox, unverified sender…).
-        </li>
-        <li>
-            <strong>Go live</strong> when the test lands: in Twilio, order a WhatsApp-capable sender under
-            <strong>Messaging → Try it out → … or use a registered WhatsApp sender</strong> (Meta business
-            verification takes a day or two). Swap the sandbox number for your real one in the sender field —
-            clients need NOT join anything once you use a registered sender.
-        </li>
-    </ol>
-    <div class="cv-alert cv-alert--warning" style="margin-top:var(--cv-space-3);">
-        <strong>About Meta's 24-hour rule (why a test can fail with "ContentSid Required"):</strong> WhatsApp lets a
-        business send free-form messages only within 24 hours of the contact's last message to you. Outside that
-        window Twilio REJECTS the send (error 21654/63016) unless it goes through an approved <strong>template</strong>.
-        The quick test fix: send any WhatsApp message from the recipient phone to your sender number, then test again.
-        The permanent fix: paste one approved template's Content SID into the new
-        <strong>"WhatsApp template Content SID"</strong> field in the Twilio section — see the help under that field
-        (one generic Utility template, approved in minutes, and every alert delivers at any time).
-    </div>
-</div>
-
-<div class="cv-card" style="margin-bottom:var(--cv-space-4);">
     <h2 class="cv-card__title">✍️ Compose & send (reminders + broadcasts)</h2>
     <p style="color:var(--cv-text-secondary);">
         Send <strong>unpaid-invoice reminders</strong>, <strong>pending-order reminders</strong> (one message per
@@ -205,10 +161,17 @@ use CodeVault\Notifications\WhatsApp\WhatsAppBroadcast;
         <?= csrf_field() ?>
         <div class="cv-field">
             <label class="cv-label">Provider</label>
-            <select class="cv-select" name="driver" id="wa-driver" style="max-width:32rem;">
-                <option value="meta_cloud" <?= $driver === 'meta_cloud' ? 'selected' : '' ?>>Meta WhatsApp Cloud API — official, no monthly platform fee, pay per conversation directly with Meta</option>
-                <option value="twilio" <?= $driver === 'twilio' ? 'selected' : '' ?>>Twilio — global, credit-card billing</option>
+            <select class="cv-select" name="driver" id="wa-driver" style="max-width:42rem;">
+                <option value="meta_cloud" <?= $driver === 'meta_cloud' ? 'selected' : '' ?>>Meta WhatsApp Cloud API — official, cheapest (no provider fee), one-click connect</option>
+                <option value="twilio" <?= $driver === 'twilio' ? 'selected' : '' ?>>Twilio — pay as you go ($0.005/msg + Meta rate), instant sandbox</option>
+                <option value="telnyx" <?= $driver === 'telnyx' ? 'selected' : '' ?>>Telnyx — pay as you go ($0.004/msg + Meta rate), no monthly fee</option>
+                <option value="vonage" <?= $driver === 'vonage' ? 'selected' : '' ?>>Vonage — pay as you go ($0.00219/msg + Meta rate), inbound free</option>
+                <option value="infobip" <?= $driver === 'infobip' ? 'selected' : '' ?>>Infobip — pay as you go (all-in per-message rates), no monthly fee</option>
             </select>
+            <p style="color:var(--cv-text-secondary);font-size:var(--cv-text-xs);">
+                Every provider is pay-as-you-go — no monthly platform fees. Each provider's setup guide is built into its
+                own section below and only loads when you select it, so this page stays short.
+            </p>
         </div>
         <div class="cv-field">
             <label class="cv-label" style="display:flex;align-items:center;gap:var(--cv-space-2);font-weight:700;cursor:pointer;">
@@ -341,7 +304,50 @@ use CodeVault\Notifications\WhatsApp\WhatsAppBroadcast;
         </div>
 
         <div id="wa-provider-twilio" class="wa-provider"<?= $driver === 'twilio' ? '' : ' style="display:none;"' ?>>
-            <h3 style="margin:var(--cv-space-3) 0;">Twilio</h3>
+            <h3 style="margin:var(--cv-space-3) 0;">Twilio — setup guide</h3>
+            <ol style="color:var(--cv-text-secondary);line-height:1.9;">
+                <li>
+                    <strong>Create a Twilio account</strong> at <strong>console.twilio.com</strong> (free trial credit included).
+                    On the dashboard home page, copy your <strong>Account SID</strong> (<code>AC…</code>) and
+                    <strong>Auth Token</strong> — both sit right under your account name.
+                </li>
+                <li>
+                    <strong>Join the WhatsApp Sandbox</strong> (works immediately, free): Twilio Console →
+                    <strong>Messaging → Try it out → Send a WhatsApp message</strong>. From your phone, send the code shown
+                    there (e.g. <code>join yellow-zebra</code>) to the sandbox number <strong>+1 415 523 8886</strong> as a
+                    WhatsApp message. Anyone who should receive test alerts must do this once — the sandbox can only talk
+                    to phones that joined.
+                </li>
+                <li>
+                    <strong>Save your credentials here</strong>: paste the Account SID and Auth Token in the fields below, set the
+                    <strong>sender number</strong> to the sandbox number (+14155238886), tick
+                    <strong>Enable WhatsApp notifications</strong>, add your phone under
+                    <strong>Admin alert numbers</strong>, then click <strong>Save WhatsApp Settings</strong>.
+                </li>
+                <li>
+                    <strong>Prove it works</strong>: click <strong>📤 Send test WhatsApp</strong> — you should get the test
+                    message on your phone within seconds. If not, the error shown tells you exactly what Twilio rejected
+                    (wrong token, number not joined to the sandbox, unverified sender…).
+                </li>
+                <li>
+                    <strong>Go live</strong> when the test lands: in Twilio, order a WhatsApp-capable sender under
+                    <strong>Messaging → Try it out → … or use a registered WhatsApp sender</strong> (Meta business
+                    verification takes a day or two). Swap the sandbox number for your real one in the sender field —
+                    clients need NOT join anything once you use a registered sender.
+                </li>
+            </ol>
+            <div class="cv-alert cv-alert--warning" style="margin-top:var(--cv-space-3);">
+                <strong>About Meta's 24-hour rule (why a test can fail with "ContentSid Required"):</strong> WhatsApp lets a
+                business send free-form messages only within 24 hours of the contact's last message to you. Outside that
+                window Twilio REJECTS the send (error 21654/63016) unless it goes through an approved <strong>template</strong>.
+                The quick test fix: send any WhatsApp message from the recipient phone to your sender number, then test again.
+                The permanent fix: paste one approved template's Content SID into the
+                <strong>"WhatsApp template Content SID"</strong> field below — one generic Utility template (approved in
+                minutes) and every alert delivers at any time.
+            </div>
+            <p style="color:var(--cv-text-secondary);font-size:var(--cv-text-xs);margin:var(--cv-space-3) 0 0;">
+                <strong>Credentials</strong> — paste the values from Twilio's dashboard here (all pay-as-you-go, no monthly fee):
+            </p>
             <div class="cv-field">
                 <label class="cv-label">Twilio Account SID</label>
                 <input class="cv-input" type="text" name="account_sid" value="<?= e($accountSid) ?>" placeholder="ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx">
@@ -362,6 +368,114 @@ use CodeVault\Notifications\WhatsApp\WhatsAppBroadcast;
                     WHMP then sends every alert through it — the full alert text rides as variable {{1}} — deliverable at any time.
                     Leave blank to send free-form only (works while the phone's 24-hour window is open).
                 </p>
+            </div>
+        </div>
+
+        <div id="wa-provider-telnyx" class="wa-provider"<?= $driver === 'telnyx' ? '' : ' style="display:none;"' ?>>
+            <h3 style="margin:var(--cv-space-3) 0;">Telnyx — setup guide</h3>
+            <ol style="color:var(--cv-text-secondary);line-height:1.9;">
+                <li>
+                    <strong>Create a Telnyx account</strong> at <strong>telnyx.com</strong> (pay-as-you-go — fund it with a card,
+                    no monthly platform fee). Generate an API key under <strong>Developer Center → API Keys → Create API Key</strong>.
+                </li>
+                <li>
+                    <strong>Connect WhatsApp</strong>: Telnyx Portal → <strong>Messaging → WhatsApp → Connect WhatsApp Business
+                    Account</strong> — the embedded signup walks your Meta Business Manager login and gives you a WhatsApp-enabled
+                    number (or bring your own). Meta business verification may be requested for volume.
+                </li>
+                <li>
+                    <strong>Save your credentials here</strong>: paste the API key below, set the
+                    <strong>sender number</strong> (global field below) to your Telnyx WhatsApp number, tick
+                    <strong>Enable WhatsApp notifications</strong>, then <strong>Save WhatsApp Settings</strong>.
+                </li>
+                <li>
+                    <strong>Prove it works</strong>: <strong>📤 Send test WhatsApp</strong>. Same Meta 24-hour rule as every
+                    provider: free-form text needs the phone to have messaged you within 24 hours; outside that window an
+                    approved template is required (Telnyx → Messaging → WhatsApp → message templates).
+                </li>
+            </ol>
+            <p style="color:var(--cv-text-secondary);font-size:var(--cv-text-xs);margin:var(--cv-space-3) 0 0;">
+                <strong>Credentials</strong> — one secret plus the sender number:
+            </p>
+            <div class="cv-field">
+                <label class="cv-label">Telnyx API key</label>
+                <input class="cv-input" type="password" name="telnyx_api_key" value="" placeholder="<?= $hasTelnyxApiKey ? '••••••••  (leave blank to keep the saved one)' : 'from Developer Center → API Keys (KEY…)'; ?>">
+            </div>
+        </div>
+
+        <div id="wa-provider-vonage" class="wa-provider"<?= $driver === 'vonage' ? '' : ' style="display:none;"' ?>>
+            <h3 style="margin:var(--cv-space-3) 0;">Vonage — setup guide</h3>
+            <ol style="color:var(--cv-text-secondary);line-height:1.9;">
+                <li>
+                    <strong>Create a Vonage account</strong> at <strong>dashboard.vonage.com</strong> (pay-as-you-go credit,
+                    no monthly platform fee, inbound messages free). Copy your <strong>API key</strong> and <strong>API secret</strong>
+                    from <strong>Dashboard → API settings</strong> (both shown at the top of the page).
+                </li>
+                <li>
+                    <strong>Get a WhatsApp sender</strong>: for instant testing use <strong>Messaging → Messages Sandbox</strong>
+                    (scan the QR / send the join message from your phone to the sandbox number <strong>14157386102</strong> —
+                    only allow-listed phones can be reached). For production, buy a number and connect a WhatsApp Business
+                    Account (Meta business verification takes a day or two).
+                </li>
+                <li>
+                    <strong>Save your credentials here</strong>: paste the API key and secret below, set the
+                    <strong>sender number</strong> (global field below) to the sandbox number <strong>14157386102</strong> or
+                    your production sender, tick <strong>Enable WhatsApp notifications</strong>, then
+                    <strong>Save WhatsApp Settings</strong>.
+                </li>
+                <li>
+                    <strong>Prove it works</strong>: <strong>📤 Send test WhatsApp</strong>. Same Meta 24-hour rule: free-form
+                    text needs the phone to have messaged you within 24 hours; outside that window an approved template is
+                    required (Vonage → Messages → Templates).
+                </li>
+            </ol>
+            <p style="color:var(--cv-text-secondary);font-size:var(--cv-text-xs);margin:var(--cv-space-3) 0 0;">
+                <strong>Credentials</strong> — key + secret plus the sender number:
+            </p>
+            <div class="cv-field">
+                <label class="cv-label">Vonage API key</label>
+                <input class="cv-input" type="text" name="vonage_api_key" value="<?= e($vonageApiKey) ?>" placeholder="a1b2c3d4 (Dashboard → API settings)">
+            </div>
+            <div class="cv-field">
+                <label class="cv-label">Vonage API secret</label>
+                <input class="cv-input" type="password" name="vonage_api_secret" value="" placeholder="<?= $hasVonageApiSecret ? '••••••••  (leave blank to keep the saved one)' : 'from Dashboard → API settings'; ?>">
+            </div>
+        </div>
+
+        <div id="wa-provider-infobip" class="wa-provider"<?= $driver === 'infobip' ? '' : ' style="display:none;"' ?>>
+            <h3 style="margin:var(--cv-space-3) 0;">Infobip — setup guide</h3>
+            <ol style="color:var(--cv-text-secondary);line-height:1.9;">
+                <li>
+                    <strong>Create an Infobip account</strong> at <strong>portal.infobip.com</strong> (free trial credits, then
+                    pay-as-you-go per message — no monthly platform fee). Copy your <strong>API key</strong>
+                    (Portal → <strong>API Keys</strong> — create one with the WhatsApp <code>message:send</code> scope) and your
+                    <strong>base URL</strong>, shown right beside the key (it is account-specific, e.g. <code>abc123.api.infobip.com</code>).
+                </li>
+                <li>
+                    <strong>Get a WhatsApp sender</strong>: Infobip Portal → <strong>Channels → WhatsApp</strong> — add and verify
+                    a number, or use the shared number for quick testing.
+                </li>
+                <li>
+                    <strong>Save your credentials here</strong>: paste the API key and the base URL below, set the
+                    <strong>sender number</strong> (global field below) to your Infobip WhatsApp sender, tick
+                    <strong>Enable WhatsApp notifications</strong>, then <strong>Save WhatsApp Settings</strong>.
+                </li>
+                <li>
+                    <strong>Prove it works</strong>: <strong>📤 Send test WhatsApp</strong>. Same Meta 24-hour rule: free-form
+                    text needs the phone to have messaged you within 24 hours; outside that window an approved template is
+                    required (Infobip → WhatsApp → Templates).
+                </li>
+            </ol>
+            <p style="color:var(--cv-text-secondary);font-size:var(--cv-text-xs);margin:var(--cv-space-3) 0 0;">
+                <strong>Credentials</strong> — API key + your account's base URL plus the sender number:
+            </p>
+            <div class="cv-field">
+                <label class="cv-label">Infobip API key</label>
+                <input class="cv-input" type="password" name="infobip_api_key" value="" placeholder="<?= $hasInfobipApiKey ? '••••••••  (leave blank to keep the saved one)' : 'App key from Portal → API Keys'; ?>">
+            </div>
+            <div class="cv-field">
+                <label class="cv-label">Infobip base URL (account-specific)</label>
+                <input class="cv-input" type="text" name="infobip_base_url" value="<?= e($infobipBaseUrl) ?>" placeholder="abc123.api.infobip.com">
             </div>
         </div>
 

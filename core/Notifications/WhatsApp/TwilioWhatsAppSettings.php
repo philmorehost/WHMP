@@ -40,6 +40,11 @@ final class TwilioWhatsAppSettings
     private const KEY_NOTIFY_CLIENTS = 'whatsapp_notify_clients';
     private const KEY_NOTIFY_ADMINS = 'whatsapp_notify_admins';
     private const KEY_TWILIO_CONTENT_SID = 'whatsapp_twilio_content_sid';
+    private const KEY_TELNYX_API_KEY = 'whatsapp_telnyx_api_key';
+    private const KEY_VONAGE_API_KEY = 'whatsapp_vonage_api_key';
+    private const KEY_VONAGE_API_SECRET = 'whatsapp_vonage_api_secret';
+    private const KEY_INFOBIP_API_KEY = 'whatsapp_infobip_api_key';
+    private const KEY_INFOBIP_BASE_URL = 'whatsapp_infobip_base_url';
     private const KEY_META_TOKEN = 'whatsapp_meta_token';
     private const KEY_META_PHONE_ID = 'whatsapp_meta_phone_id';
     private const KEY_META_APP_ID = 'whatsapp_meta_app_id';
@@ -71,7 +76,7 @@ final class TwilioWhatsAppSettings
     {
         $driver = strtolower(trim((string) $this->raw(self::KEY_DRIVER)));
 
-        return in_array($driver, ['twilio', 'meta_cloud'], true) ? $driver : 'twilio';
+        return in_array($driver, ['twilio', 'meta_cloud', 'telnyx', 'vonage', 'infobip'], true) ? $driver : 'twilio';
     }
 
     public function metaAccessToken(): string
@@ -211,6 +216,40 @@ final class TwilioWhatsAppSettings
         return trim((string) $this->raw(self::KEY_TWILIO_CONTENT_SID));
     }
 
+    /** Telnyx API key (Developer Center → API Keys) — Bearer secret. */
+    public function telnyxApiKey(): string
+    {
+        return trim((string) $this->raw(self::KEY_TELNYX_API_KEY));
+    }
+
+    /** Vonage API key (Dashboard → API settings) — sent as Basic auth with the secret. */
+    public function vonageApiKey(): string
+    {
+        return trim((string) $this->raw(self::KEY_VONAGE_API_KEY));
+    }
+
+    /** Vonage API secret — Basic auth, kept out of every echo. */
+    public function vonageApiSecret(): string
+    {
+        return trim((string) $this->raw(self::KEY_VONAGE_API_SECRET));
+    }
+
+    /** Infobip API key (Portal → API Keys) — sent as `Authorization: App …`. */
+    public function infobipApiKey(): string
+    {
+        return trim((string) $this->raw(self::KEY_INFOBIP_API_KEY));
+    }
+
+    /**
+     * Infobip's ACCOUNT-SPECIFIC base domain, e.g. "abc123.api.infobip.com"
+     * (shown in the portal beside the API key). Saved bare; the sender
+     * builds the https://… URL around it.
+     */
+    public function infobipBaseUrl(): string
+    {
+        return trim((string) $this->raw(self::KEY_INFOBIP_BASE_URL));
+    }
+
     /** @return array<int, string> admin alert recipients, split on commas */
     public function adminNumbers(): array
     {
@@ -255,6 +294,9 @@ final class TwilioWhatsAppSettings
     {
         return match ($this->driver()) {
             'meta_cloud' => $this->metaAccessToken() !== '' && $this->metaPhoneNumberId() !== '',
+            'telnyx' => $this->telnyxApiKey() !== '' && $this->fromNumber() !== '',
+            'vonage' => $this->vonageApiKey() !== '' && $this->vonageApiSecret() !== '' && $this->fromNumber() !== '',
+            'infobip' => $this->infobipApiKey() !== '' && $this->infobipBaseUrl() !== '' && $this->fromNumber() !== '',
             // twilio (default): SID + token + WhatsApp sender number.
             default => $this->accountSid() !== '' && $this->authToken() !== '' && $this->fromNumber() !== '',
         };
@@ -274,6 +316,9 @@ final class TwilioWhatsAppSettings
             'whatsapp_auth_token' => $this->authToken(),
             'whatsapp_meta_token' => $this->metaAccessToken(),
             'whatsapp_meta_app_secret' => $this->metaAppSecret(),
+            'whatsapp_telnyx_api_key' => $this->telnyxApiKey(),
+            'whatsapp_vonage_api_secret' => $this->vonageApiSecret(),
+            'whatsapp_infobip_api_key' => $this->infobipApiKey(),
         ]) as $key => $value) {
             $this->settings->set($key, $value);
         }
@@ -310,6 +355,21 @@ final class TwilioWhatsAppSettings
             $metaAppSecret = (string) ($saved['whatsapp_meta_app_secret'] ?? '');
         }
 
+        $telnyxApiKey = trim((string) ($inputs['telnyx_api_key'] ?? ''));
+        if ($telnyxApiKey === '') {
+            $telnyxApiKey = (string) ($saved['whatsapp_telnyx_api_key'] ?? '');
+        }
+
+        $vonageApiSecret = trim((string) ($inputs['vonage_api_secret'] ?? ''));
+        if ($vonageApiSecret === '') {
+            $vonageApiSecret = (string) ($saved['whatsapp_vonage_api_secret'] ?? '');
+        }
+
+        $infobipApiKey = trim((string) ($inputs['infobip_api_key'] ?? ''));
+        if ($infobipApiKey === '') {
+            $infobipApiKey = (string) ($saved['whatsapp_infobip_api_key'] ?? '');
+        }
+
         $cc = preg_replace('/\D/', '', (string) ($inputs['default_country_code'] ?? '')) ?? '';
 
         $events = [];
@@ -321,7 +381,7 @@ final class TwilioWhatsAppSettings
 
         return [
             self::KEY_ENABLED => !empty($inputs['enabled']) ? '1' : '0',
-            self::KEY_DRIVER => in_array($driver, ['twilio', 'meta_cloud'], true) ? $driver : 'twilio',
+            self::KEY_DRIVER => in_array($driver, ['twilio', 'meta_cloud', 'telnyx', 'vonage', 'infobip'], true) ? $driver : 'twilio',
             self::KEY_ACCOUNT_SID => $sid,
             self::KEY_AUTH_TOKEN => $token,
             self::KEY_META_TOKEN => $metaToken,
@@ -331,6 +391,11 @@ final class TwilioWhatsAppSettings
             self::KEY_META_CONFIG_ID => trim((string) ($inputs['meta_config_id'] ?? '')),
             self::KEY_FROM_NUMBER => trim((string) ($inputs['from_number'] ?? '')),
             self::KEY_TWILIO_CONTENT_SID => trim((string) ($inputs['twilio_content_sid'] ?? '')),
+            self::KEY_TELNYX_API_KEY => $telnyxApiKey,
+            self::KEY_VONAGE_API_KEY => trim((string) ($inputs['vonage_api_key'] ?? '')),
+            self::KEY_VONAGE_API_SECRET => $vonageApiSecret,
+            self::KEY_INFOBIP_API_KEY => $infobipApiKey,
+            self::KEY_INFOBIP_BASE_URL => trim((string) ($inputs['infobip_base_url'] ?? '')),
             self::KEY_ADMIN_NUMBERS => trim((string) ($inputs['admin_numbers'] ?? '')),
             self::KEY_DEFAULT_CC => $cc,
             self::KEY_NOTIFY_CLIENTS => !empty($inputs['notify_clients']) ? '1' : '0',
@@ -349,7 +414,7 @@ final class TwilioWhatsAppSettings
     {
         if ($this->memo === null) {
             $this->memo = [];
-            foreach ([self::KEY_ENABLED, self::KEY_DRIVER, self::KEY_ACCOUNT_SID, self::KEY_AUTH_TOKEN, self::KEY_FROM_NUMBER, self::KEY_TWILIO_CONTENT_SID, self::KEY_ADMIN_NUMBERS, self::KEY_DEFAULT_CC, self::KEY_META_TOKEN, self::KEY_META_PHONE_ID, self::KEY_META_APP_ID, self::KEY_META_APP_SECRET, self::KEY_META_CONFIG_ID, self::KEY_META_TOKEN_EXPIRES, self::KEY_NOTIFY_CLIENTS, self::KEY_NOTIFY_ADMINS, self::KEY_EVENTS] as $k) {
+            foreach ([self::KEY_ENABLED, self::KEY_DRIVER, self::KEY_ACCOUNT_SID, self::KEY_AUTH_TOKEN, self::KEY_FROM_NUMBER, self::KEY_TWILIO_CONTENT_SID, self::KEY_TELNYX_API_KEY, self::KEY_VONAGE_API_KEY, self::KEY_VONAGE_API_SECRET, self::KEY_INFOBIP_API_KEY, self::KEY_INFOBIP_BASE_URL, self::KEY_ADMIN_NUMBERS, self::KEY_DEFAULT_CC, self::KEY_META_TOKEN, self::KEY_META_PHONE_ID, self::KEY_META_APP_ID, self::KEY_META_APP_SECRET, self::KEY_META_CONFIG_ID, self::KEY_META_TOKEN_EXPIRES, self::KEY_NOTIFY_CLIENTS, self::KEY_NOTIFY_ADMINS, self::KEY_EVENTS] as $k) {
                 $this->memo[$k] = (string) ($this->settings->get($k, '') ?? '');
             }
         }
