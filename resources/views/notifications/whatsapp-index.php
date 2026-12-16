@@ -7,6 +7,7 @@ use CodeVault\Notifications\WhatsApp\WhatsAppBroadcast;
 /** @var string $driver */
 /** @var string $accountSid */
 /** @var bool $hasToken */
+/** @var string $twilioContentSid */
 /** @var bool $hasMetaToken */
 /** @var string $metaPhoneNumberId */
 /** @var string $fromNumber */
@@ -140,12 +141,13 @@ use CodeVault\Notifications\WhatsApp\WhatsAppBroadcast;
         </li>
     </ol>
     <div class="cv-alert cv-alert--warning" style="margin-top:var(--cv-space-3);">
-        <strong>About Meta's 24-hour rule:</strong> WhatsApp lets a business send free-form messages only within
-        24 hours of the contact's last message to you. Outside that window Twilio requires approved
-        <strong>template</strong> messages (created in Twilio's Content Template builder and approved by Meta).
-        In practice: transactional alerts (invoices, payments, tickets) sent from the Sandbox work for testing;
-        for production volume — especially marketing broadcasts — register your sender and get your templates
-        approved, then keep campaigns to opted-in audiences.
+        <strong>About Meta's 24-hour rule (why a test can fail with "ContentSid Required"):</strong> WhatsApp lets a
+        business send free-form messages only within 24 hours of the contact's last message to you. Outside that
+        window Twilio REJECTS the send (error 21654/63016) unless it goes through an approved <strong>template</strong>.
+        The quick test fix: send any WhatsApp message from the recipient phone to your sender number, then test again.
+        The permanent fix: paste one approved template's Content SID into the new
+        <strong>"WhatsApp template Content SID"</strong> field in the Twilio section — see the help under that field
+        (one generic Utility template, approved in minutes, and every alert delivers at any time).
     </div>
 </div>
 
@@ -347,6 +349,19 @@ use CodeVault\Notifications\WhatsApp\WhatsAppBroadcast;
             <div class="cv-field">
                 <label class="cv-label">Twilio Auth Token</label>
                 <input class="cv-input" type="password" name="auth_token" value="" placeholder="<?= $hasToken ? '••••••••  (leave blank to keep the saved one)' : 'your Twilio Auth Token' ?>">
+            </div>
+            <div class="cv-field">
+                <label class="cv-label">WhatsApp template Content SID (optional — makes alerts deliverable at any time)</label>
+                <input class="cv-input" type="text" name="twilio_content_sid" value="<?= e($twilioContentSid) ?>" placeholder="HXxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx (Twilio → Messaging → Content Template Builder)">
+                <p style="color:var(--cv-text-secondary);font-size:var(--cv-text-xs);">
+                    WhatsApp rejects business-initiated free-form messages outside 24 hours of the phone's last message to you
+                    (Twilio error 21654 "ContentSid Required" — Meta's rule, enforced by Twilio since April 2025, even on the Sandbox).
+                    Create ONE generic template in Twilio (Messaging → Content Template Builder → new WhatsApp content, category
+                    <strong>Utility</strong>, body: <code>Hello! Update regarding your account: {{1}} — reply to this message to continue.</code>),
+                    submit it for approval (most pass within minutes), and paste its <strong>Content SID</strong> (<code>HX…</code>) here.
+                    WHMP then sends every alert through it — the full alert text rides as variable {{1}} — deliverable at any time.
+                    Leave blank to send free-form only (works while the phone's 24-hour window is open).
+                </p>
             </div>
         </div>
 

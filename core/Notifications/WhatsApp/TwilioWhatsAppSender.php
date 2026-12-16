@@ -91,13 +91,29 @@ final class TwilioWhatsAppSender implements WhatsAppTransport
         }
 
         $url = 'https://api.twilio.com/2010-04-01/Accounts/' . rawurlencode($sid) . '/Messages.json';
-        $payload = http_build_query([
-            'From' => 'whatsapp:' . $from,
-            'To' => 'whatsapp:' . $to,
-            // WhatsApp bodies cap out around 1600 chars; stay well inside it
-            // so a verbose template can never get the whole send rejected.
-            'Body' => mb_substr($body, 0, 1000),
-        ]);
+        $contentSid = $this->settings->twilioContentSid();
+
+        // The alert body must fit WhatsApp regardless of path; a template
+        // send carries it whole as variable 1 (template sends must NOT
+        // also pass Body — Twilio rejects the combination).
+        $alertBody = mb_substr($body, 0, 1000);
+
+        if ($contentSid !== '') {
+            $params = [
+                'From' => 'whatsapp:' . $from,
+                'To' => 'whatsapp:' . $to,
+                'ContentSid' => $contentSid,
+                'ContentVariables' => json_encode(['1' => $alertBody], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+            ];
+        } else {
+            $params = [
+                'From' => 'whatsapp:' . $from,
+                'To' => 'whatsapp:' . $to,
+                'Body' => $alertBody,
+            ];
+        }
+
+        $payload = http_build_query($params);
 
         try {
             $result = $this->http->request('POST', $url, [
@@ -123,6 +139,17 @@ final class TwilioWhatsAppSender implements WhatsAppTransport
 
         $this->lastError = 'Twilio error' . ($twilioCode !== '' ? ' ' . $twilioCode : '') . ' (HTTP ' . $status . ')'
             . ($twilioMessage !== '' ? ': ' . $twilioMessage : ': the response body did not explain the failure');
+
+        // Meta's 24-hour rule, enforced server-side by Twilio since April
+        // 2025 (21654 "ContentSid Required" / 63016 "outside messaging
+        // window"): a business-initiated free-form message is only allowed
+        // within 24 hours of the recipient's last inbound message. Saying
+        // just that leaves the admin stuck — say exactly how out of it.
+        if ($twilioCode === '21654' || $twilioCode === '63016'
+            || str_contains(strtolower($twilioMessage), 'contentsid')
+            || str_contains(strtolower($twilioMessage), 'messaging window')) {
+            $this->lastError .= ' — WHY: WhatsApp only allows a business-initiated free-form message within 24 hours of the phone\'s last message to you. QUICK FIX: send any WhatsApp message from the recipient phone to ' . $from . ' (this opens a 24-hour window), then press Send test again. PERMANENT FIX: create ONE generic template in Twilio Console → Messaging → Content Template Builder (category Utility, body like: "Hello! Update regarding your account: {{1}} — reply to this message to continue."), submit it for WhatsApp approval (most are approved within minutes), copy its Content SID (HX…) into the "WhatsApp template Content SID" field on this page and Save — WHMP will then send every alert through the template, deliverable at any time.';
+        }
 
         return false;
     }

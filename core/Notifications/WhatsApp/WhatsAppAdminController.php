@@ -231,6 +231,7 @@ final class WhatsAppAdminController
             'driver' => $this->settings->driver(),
             'accountSid' => $this->settings->accountSid(),
             'hasToken' => $this->settings->authToken() !== '',
+            'twilioContentSid' => $this->settings->twilioContentSid(),
             'hasMetaToken' => $this->settings->metaAccessToken() !== '',
             'metaPhoneNumberId' => $this->settings->metaPhoneNumberId(),
             'fromNumber' => $this->settings->fromNumber(),
