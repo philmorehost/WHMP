@@ -583,6 +583,11 @@ final class InterServerVpsProvisioningModule implements ProvisioningModule, Link
             return [
                 'success' => false,
                 'message' => 'The hosting provider requires the InterServer account password to reinstall a VPS, and none is saved on this server record (Admin → Servers → edit → Account password).',
+                // This is OUR configuration gap, not the client's fault and not
+                // something staff must do manually forever: the controller tags
+                // the ticket "[Setup needed]" so staff save the password and the
+                // next reinstall runs through the API instantly.
+                'adminFix' => 'Save the hosting provider account password on this server record (Admin → Servers → edit → Account password). The provider re-checks it on every reinstall; once saved, client reinstall requests run through the API immediately instead of opening tickets.',
             ];
         }
 
@@ -630,6 +635,7 @@ final class InterServerVpsProvisioningModule implements ProvisioningModule, Link
             return [
                 'success' => false,
                 'message' => 'The hosting provider requires the InterServer account password to restore a backup, and none is saved on this server record (Admin → Servers → edit → Account password).',
+                'adminFix' => 'Save the hosting provider account password on this server record (Admin → Servers → edit → Account password). The provider re-checks it on every restore; once saved, client restore requests run through the API immediately instead of opening tickets.',
             ];
         }
 

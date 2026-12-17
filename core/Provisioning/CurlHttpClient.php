@@ -29,6 +29,48 @@ final class CurlHttpClient implements HttpClient
 
     public function request(string $method, string $url, array $headers = [], ?string $body = null): array
     {
+        // Some Cloudflare rules block a host's IPv6 range while passing its
+        // IPv4 address (the common reason a VPS host's API calls "randomly"
+        // fail while others work). When the first attempt comes back as a
+        // firewall page, ONE silent retry over IPv4 turns a "Cloudflare
+        // blocked us" support ticket into a working API call — no admin
+        // action, no .env change. Forced-IPv4 and proxied clients have no
+        // second family to try, so they send a single attempt.
+        $hasProxy = $this->proxy !== null && trim($this->proxy) !== '';
+        $attempts = $this->forceIpv4 || $hasProxy ? 1 : 2;
+        $result = ['status' => 0, 'body' => '', 'error' => ''];
+
+        for ($attempt = 0; $attempt < $attempts; $attempt++) {
+            $result = $this->send($method, $url, $headers, $body, $this->forceIpv4 || $attempt === 1);
+
+            if ($attempt === 0 && self::shouldRetryOverIpv4((int) $result['status'], (string) $result['body'], $this->forceIpv4, $hasProxy)) {
+                continue;
+            }
+
+            return $result;
+        }
+
+        return $result;
+    }
+
+    /**
+     * The IPv4-retry decision, extracted pure so the scenario can verify
+     * it without a live network: retry exactly when an HTTP FAILURE looks
+     * like a provider-side Cloudflare firewall page and there is still an
+     * untried address family (not already forced to IPv4, not leaving
+     * through a proxy whose IP is the one being judged).
+     */
+    public static function shouldRetryOverIpv4(int $status, string $body, bool $alreadyForcedIpv4, bool $hasProxy): bool
+    {
+        if ($alreadyForcedIpv4 || $hasProxy) {
+            return false;
+        }
+
+        return $status >= 400 && ProviderHttpError::isFirewallPage($body);
+    }
+
+    private function send(string $method, string $url, array $headers = [], ?string $body = null, bool $forceIpv4 = false): array
+    {
         $ch = curl_init($url);
 
         $headerLines = [];
@@ -56,7 +98,7 @@ final class CurlHttpClient implements HttpClient
             curl_setopt($ch, CURLOPT_PROXY, trim($this->proxy));
         }
 
-        if ($this->forceIpv4) {
+        if ($forceIpv4) {
             curl_setopt($ch, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4);
         }
 
