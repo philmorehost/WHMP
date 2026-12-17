@@ -138,6 +138,7 @@ use CodeVault\Security\CsrfToken;
 use CodeVault\Security\GeoIpResolver;
 use CodeVault\Security\IpRuleRepository;
 use CodeVault\Security\LoginAttemptRepository;
+use CodeVault\Security\SecretBox;
 use CodeVault\Security\NullGeoIpResolver;
 use CodeVault\Security\PhpassHasher;
 use CodeVault\Session\SessionManager;
@@ -900,6 +901,11 @@ class Kernel
                 $c->make(ServerRepository::class),
                 $c->make(ModuleManager::class),
                 $c->make(HookDispatcher::class),
+                // Decrypts servers.account_secret (the InterServer ACCOUNT password
+                // reinstall/restore re-check) into server.account_password. Without
+                // this the saved ciphertext is never readable and those two client
+                // actions open support tickets forever, no matter what is saved.
+                $c->make(SecretBox::class),
             );
         });
 

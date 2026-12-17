@@ -403,16 +403,8 @@ final class ProvisioningService
         }
 
         if ($provider === 'InterServer') {
-            $hasPassword = ((string) ($params['server']['account_password'] ?? '')) !== '';
-            $add(
-                'account_password',
-                'InterServer account password (for reinstall and restore)',
-                $hasPassword ? true : false,
-                $hasPassword
-                    ? 'Saved on the server record. It is only checked by InterServer when a reinstall or restore actually runs.'
-                    : 'Not saved. InterServer re-checks the account password on OS reinstall and backup restore, so those two open tickets until it is saved (Admin → Servers → edit → Account password).',
-                $hasPassword ? '' : 'OS reinstall, backup restore'
-            );
+            [$pwOk, $pwMessage, $pwAffects] = self::accountPasswordCheckState($server, $this->secrets);
+            $add('account_password', 'InterServer account password (for reinstall and restore)', $pwOk ? true : false, $pwMessage, $pwAffects);
         }
 
         $failed = array_values(array_filter($steps, static fn (array $s): bool => $s['ok'] === false));
@@ -420,6 +412,36 @@ final class ProvisioningService
         return $finish($failed === []
             ? "Everything the client's server buttons need answered correctly. Power, snapshot and console are not run by this check because they change the machine."
             : count($failed) . ' check' . (count($failed) === 1 ? '' : 's') . ' failed. The buttons listed against them open support tickets until it is fixed.');
+    }
+
+    /**
+     * The account-password state the self-service check reports, as a pure
+     * static so it can be exercised directly. THREE states, because "the admin
+     * saved something" and "WHMP can use it" are not the same: nothing saved;
+     * ciphertext saved that no longer decrypts (the APP_KEY changed since it
+     * was saved) — that one must SAY why, it looks saved in the form yet still
+     * opens tickets; saved and usable.
+     *
+     * @param array<string, mixed> $server the RAW server row (account_secret present)
+     * @return array{0: bool, 1: string, 2: string} ok, message, affected actions
+     */
+    public static function accountPasswordCheckState(array $server, ?SecretBox $secrets): array
+    {
+        $affects = 'OS reinstall, backup restore';
+
+        $saved = (string) ($server['account_secret'] ?? '');
+
+        if ($saved === '') {
+            return [false, 'Not saved. InterServer re-checks the account password on OS reinstall and backup restore, so those two open tickets until it is saved (Admin → Servers → edit → Account password).', $affects];
+        }
+
+        $plain = $secrets !== null && $secrets->available() ? $secrets->decrypt($saved) : null;
+
+        if ($plain === null || $plain === '') {
+            return [false, 'Saved, but WHMP cannot read it back — the APP_KEY in .env most likely changed since it was saved. Re-paste the account password on the server record (Admin → Servers → edit → Account password) and save again; until then OS reinstall and backup restore still open tickets.', $affects];
+        }
+
+        return [true, 'Saved on the server record. It is only checked by InterServer when a reinstall or restore actually runs.', ''];
     }
 
     /** Whether the server behind this id runs a module that links remote machines. */
