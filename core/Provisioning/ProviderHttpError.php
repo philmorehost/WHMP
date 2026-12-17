@@ -124,7 +124,13 @@ final class ProviderHttpError
         return ['code' => $code, 'ip' => $ip, 'ray' => $ray, 'challenge' => $challenge];
     }
 
-    private static function isFirewallPage(string $body): bool
+    /**
+     * Heuristic for "this response came from a Cloudflare firewall, not from
+     * the provider's API": the page names Cloudflare, carries a cf-ray
+     * header marker, or is one of Cloudflare's block/challenge pages.
+     * Public so CurlHttpClient's IPv4 retry can consult it.
+     */
+    public static function isFirewallPage(string $body): bool
     {
         $lower = strtolower($body);
 

@@ -995,6 +995,21 @@ final class ClientServiceController
      * @param array<string, mixed> $service
      * @param array<string, mixed> $client
      */
+    /**
+     * Config-gap failures (a credential the ADMIN must save, e.g. the
+     * InterServer account password) carry an `adminFix` marker from the
+     * module. Those tickets get a subject tag so triage sees "this is a
+     * setup problem I can fix in one minute", not "another manual job".
+     * Pure static so the scenario can verify the tagging without a
+     * controller + database.
+     *
+     * @param array<string, mixed> $result
+     */
+    public static function ticketSubjectWithAdminFix(string $subject, array $result): string
+    {
+        return !empty($result['adminFix']) ? '[Setup needed] ' . $subject : $subject;
+    }
+
     private function openRequestTicket(
         Request $request,
         array $service,
@@ -1107,7 +1122,7 @@ final class ClientServiceController
             $service,
             $client,
             $activityAction . '_ticket',
-            $subject,
+            self::ticketSubjectWithAdminFix($subject, $result),
             $failureMessage($result),
             'Your request has been opened as a support ticket — we\'ll take it from here.'
         );
