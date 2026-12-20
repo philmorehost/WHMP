@@ -68,6 +68,33 @@ final class TransactionRepository
         $this->db->update('UPDATE transactions SET status = ? WHERE id = ?', ['refunded', $id]);
     }
 
+    /**
+     * The completed payments an admin RECORDED by hand (the "Mark Paid" pipeline
+     * writes gateway_slug 'manual') — exactly the rows a payment reversal undoes.
+     * Gateway-collected payments are never in here, so a reversal can never
+     * touch real money movement; those belong to the refund flow.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function completedManualForInvoice(int $invoiceId): array
+    {
+        return $this->db->select(
+            "SELECT * FROM transactions WHERE invoice_id = ? AND gateway_slug = 'manual' AND status = 'completed' ORDER BY id",
+            [$invoiceId]
+        );
+    }
+
+    /**
+     * Marks a transaction `reversed` — kept, not deleted, so the invoice's
+     * transaction list still tells the story ("this payment was undone"),
+     * while every total (totalCompletedForInvoice, paid_via, …) stops
+     * counting it because they all filter on status 'completed'.
+     */
+    public function markReversed(int $id): void
+    {
+        $this->db->update('UPDATE transactions SET status = ? WHERE id = ?', ['reversed', $id]);
+    }
+
     public function totalCompletedForInvoice(int $invoiceId): float
     {
         $row = $this->db->selectOne(

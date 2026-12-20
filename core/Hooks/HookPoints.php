@@ -50,6 +50,7 @@ final class HookPoints
     public const INVOICE_CREATE_PRE_EMAIL = 'InvoiceCreatePreEmail';
     public const INVOICE_PAID = 'InvoicePaid';
     public const INVOICE_REFUNDED = 'InvoiceRefunded';
+    public const INVOICE_PAYMENT_REVERSED = 'InvoicePaymentReversed';
     public const INVOICE_CANCELLED = 'InvoiceCancelled';
 
     /**

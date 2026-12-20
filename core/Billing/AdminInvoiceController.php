@@ -34,7 +34,8 @@ final class AdminInvoiceController
         private readonly InvoiceReminderService $reminders,
         private readonly RecurringInvoiceService $recurringInvoices,
         private readonly EmailDispatcher $mail,
-        private readonly Config $config
+        private readonly Config $config,
+        private readonly PaymentReversalService $reversals
     ) {
     }
 
@@ -706,6 +707,8 @@ final class AdminInvoiceController
             'items' => $this->invoices->items((int) $invoice['id']),
             'transactions' => $this->transactions->forInvoice((int) $invoice['id']),
             'refundSuccess' => $request->query('refund_success'),
+            'reversedSuccess' => $request->query('reversed') === '1',
+            'reversedError' => $request->query('reversed_error'),
             'refundError' => $request->query('refund_error'),
             'reminderSent' => $request->query('reminder') === '1',
             'editSaved' => $request->query('edited') === '1',
@@ -816,6 +819,43 @@ final class AdminInvoiceController
         }
 
         return Response::redirect('/admin/invoices?marked_paid=' . $marked . '&paid_skipped=' . $skipped);
+    }
+
+    /**
+     * Reverses an admin "Mark Paid" mistake: the invoice goes back to Unpaid
+     * and the payment record(s) the marking created are marked reversed.
+     * Works on OLD marked-paid invoices too — the reversal targets the
+     * persisted manual transaction rows, not a last-action memory. Real
+     * gateway payments are refused here on purpose: those belong to the
+     * refund flow, where the money actually goes back to the client.
+     */
+    public function reversePayment(Request $request, array $params): Response
+    {
+        if ($denied = $this->requirePermission()) {
+            return $denied;
+        }
+
+        $id = (int) $params['id'];
+        $adminId = (int) $this->guard->currentAdmin()['id'];
+        $result = $this->reversals->reverseAdminMarking($id, $adminId);
+
+        $this->activity->log(
+            'admin',
+            $adminId,
+            $result['success'] ? 'invoice.payment_reversed' : 'invoice.payment_reversal_failed',
+            'invoice',
+            $id,
+            $result['success']
+                ? sprintf('Reversed the recorded payment on invoice #%d (%.2f marked back to unpaid)', $id, (float) $result['reversed'])
+                : 'Tried to reverse the payment on invoice #' . $id . ': ' . $result['message'],
+            $request->ip()
+        );
+
+        if ($result['success']) {
+            return Response::redirect("/admin/invoices/{$id}?reversed=1");
+        }
+
+        return Response::redirect("/admin/invoices/{$id}?reversed_error=" . urlencode((string) $result['message']));
     }
 
     public function cancel(Request $request, array $params): Response
