@@ -333,6 +333,21 @@ final class InvoiceRepository
         );
     }
 
+    /**
+     * The mirror of markPaid(): an admin-marked payment that never happened
+     * (see PaymentReversalService) puts the invoice back where it was —
+     * unpaid, with no settlement timestamp. Guarded on status 'paid' the same
+     * way markPaid is guarded on 'unpaid', so it can never clobber an invoice
+     * that moved on (refunded, cancelled) between render and click.
+     */
+    public function unmarkPaid(int $id): int
+    {
+        return $this->db->update(
+            "UPDATE invoices SET status = ?, paid_at = NULL, updated_at = ? WHERE id = ? AND status = 'paid'",
+            ['unpaid', (new DateTimeImmutable())->format('Y-m-d H:i:s'), $id]
+        );
+    }
+
     public function markCancelled(int $id): void
     {
         $now = (new DateTimeImmutable())->format('Y-m-d H:i:s');

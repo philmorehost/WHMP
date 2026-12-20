@@ -4,6 +4,8 @@
 /** @var array<int, array<string, mixed>> $transactions */
 /** @var string|null $refundSuccess */
 /** @var string|null $refundError */
+/** @var bool $reversedSuccess */
+/** @var string|null $reversedError */
 /** @var array<string, mixed> $currency */
 // The invoice's locked rate converts its stored amounts for display only. A
 // NULL currency_id means the invoice is denominated in the base currency and
@@ -253,6 +255,16 @@ $money = static fn (float $amount): string => $currency['symbol'] . number_forma
     </div>
 <?php endif; ?>
 
+<?php if (!empty($reversedSuccess)): ?>
+    <div class="admin-invoice-message admin-invoice-message--success">
+        ↩️ Payment reversed — the invoice is <strong>Unpaid</strong> again. The payment record is kept and marked <em>reversed</em>.
+    </div>
+<?php elseif (!empty($reversedError)): ?>
+    <div class="admin-invoice-message admin-invoice-message--error">
+        ⚠️ <?= e((string) $reversedError) ?>
+    </div>
+<?php endif; ?>
+
 <?php if (($statusChanged ?? null) !== null): ?>
     <div class="admin-invoice-message admin-invoice-message--success">
         ✅ Invoice status changed to <strong><?= e((string) $statusChanged) ?></strong><?= $statusChanged === 'unpaid' ? ' — it is outstanding again and can be paid.' : '.' ?>
@@ -350,6 +362,22 @@ $money = static fn (float $amount): string => $currency['symbol'] . number_forma
                       data-confirm="Reactivate this cancelled invoice and set it back to Unpaid so it can be paid again?"><?= csrf_field() ?>
                     <input type="hidden" name="status" value="unpaid">
                     <button class="admin-invoice-btn admin-invoice-btn--primary" type="submit">♻️ Reactivate (set to Unpaid)</button>
+                </form>
+            <?php endif; ?>
+            <?php if (\CodeVault\Billing\PaymentReversalService::buttonApplies($invoice, $transactions)): ?>
+                <?php
+                // Admin marked this invoice paid by hand (the manual payment
+                // record is on the invoice) — offer the one-click undo. Only
+                // the manual total shows in the confirm, since gateway
+                // payments are never touched by the reversal.
+                $reversibleManual = round(array_sum(array_map(
+                    static fn (array $tx): float => ($tx['gateway_slug'] ?? '') === 'manual' && ($tx['status'] ?? '') === 'completed' ? (float) $tx['amount'] : 0.0,
+                    $transactions
+                )), 2);
+                ?>
+                <form method="post" action="/admin/invoices/<?= (int) $invoice['id'] ?>/reverse-payment"
+                      data-confirm="Reverse the recorded manual payment (<?= $money($reversibleManual) ?>) on this invoice? The invoice goes back to Unpaid, the payment record is marked reversed, and any wallet credit it added is taken back. Side effects that already ran (provisioning, domain renewals) are not undone."><?= csrf_field() ?>
+                    <button class="admin-invoice-btn admin-invoice-btn--danger" type="submit">↩️ Reverse payment</button>
                 </form>
             <?php endif; ?>
             <a class="admin-invoice-btn admin-invoice-btn--secondary" href="/admin/invoices/<?= (int) $invoice['id'] ?>/pdf" target="_blank">📥 Download PDF</a>

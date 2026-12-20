@@ -65,6 +65,7 @@ $router->post('/admin/invoices/remind-all-unpaid', [AdminInvoiceController::clas
 $router->get('/admin/invoices/{id}', [AdminInvoiceController::class, 'show']);
 $router->get('/admin/invoices/{id}/pdf', [AdminInvoiceController::class, 'downloadPdf']);
 $router->post('/admin/invoices/{id}/mark-paid', [AdminInvoiceController::class, 'markPaid']);
+$router->post('/admin/invoices/{id}/reverse-payment', [AdminInvoiceController::class, 'reversePayment']);
 $router->post('/admin/invoices/{id}/cancel', [AdminInvoiceController::class, 'cancel']);
 $router->post('/admin/invoices/{id}/status', [AdminInvoiceController::class, 'setStatus']);
 $router->post('/admin/invoices/{id}/refund', [AdminInvoiceController::class, 'refund']);

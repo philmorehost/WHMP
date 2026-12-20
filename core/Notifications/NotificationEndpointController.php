@@ -25,6 +25,7 @@ final class NotificationEndpointController
     private const WIRED_EVENTS = [
         HookPoints::ORDER_PLACED,
         HookPoints::INVOICE_PAID,
+        HookPoints::INVOICE_PAYMENT_REVERSED,
         HookPoints::TICKET_OPEN,
         HookPoints::ORDER_FRAUD_FLAGGED,
         HookPoints::RESELLER_PAYOUT_REQUESTED,

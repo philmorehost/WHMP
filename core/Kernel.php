@@ -1231,6 +1231,24 @@ class Kernel
             }
         });
 
+        // Admin correction alert: a wrongly marked-paid invoice was reversed
+        // back to Unpaid (PaymentReversalService). Off the same notification
+        // bus the payment alert rides, so subscribed admins see the invoice's
+        // payment status changed back.
+        $hooks->register(HookPoints::INVOICE_PAYMENT_REVERSED, function (array $payload) {
+            $invoiceId = $payload['invoiceId'] ?? null;
+
+            if ($invoiceId === null) {
+                return;
+            }
+
+            $this->container->make(NotificationDispatcher::class)->dispatch(
+                HookPoints::INVOICE_PAYMENT_REVERSED,
+                sprintf('Invoice INV-%d payment reversed (%.2f) — it is Unpaid again', (int) $invoiceId, (float) ($payload['amount'] ?? 0)),
+                ['invoiceId' => $invoiceId, 'amount' => (float) ($payload['amount'] ?? 0)]
+            );
+        });
+
         $hooks->register(HookPoints::INVOICE_REFUNDED, function (array $payload) {
             $invoiceId = $payload['invoiceId'] ?? null;
 
