@@ -226,7 +226,8 @@ final class DatabaseApiCredentialRepository implements ApiCredentialRepository
             (string) $row['api_key'],
             (string) $row['secret_hash'],
             $this->decodeScopes((string) $row['scopes']),
-            (int) $row['active'] === 1
+            (int) $row['active'] === 1,
+            isset($row['client_id']) && $row['client_id'] !== null ? (int) $row['client_id'] : null
         );
     }
 

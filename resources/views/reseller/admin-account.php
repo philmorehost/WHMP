@@ -70,6 +70,50 @@ foreach (array_reverse($entries) as $entry) {
     <?php endif; ?>
 </div>
 
+<?php $isPrefund = ($account['billing_mode'] ?? 'portal') === 'prefund'; ?>
+<div class="cv-card" style="margin-bottom:var(--cv-space-4);">
+    <h2 class="cv-card__title">Billing mode</h2>
+    <p style="color:var(--cv-text-secondary);margin-top:0;">
+        <span class="cv-badge <?= $isPrefund ? 'cv-badge--success' : '' ?>"><?= $isPrefund ? 'Prefund Wallet Mode (API reseller)' : 'Portal billing (white-label)' ?></span>
+        <?php if ($isPrefund): ?>
+            — this reseller sells from their OWN platform through the API, so their customers pay THEM directly and
+            no retail receipts accrue here. Their wholesale costs draw the prefund balance down; API writes stop at
+            zero until they top up. Record real money they pay you (bank transfer etc.) as a deposit below.
+        <?php else: ?>
+            — retail receipts accrue on the account and payouts draw on them. Switch to Prefund Wallet Mode only for
+            resellers who collect their customers' payments on their own platform via the API.
+        <?php endif; ?>
+    </p>
+    <form method="post" action="/admin/resellers/<?= (int) $clientId ?>/billing-mode" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
+        <?= csrf_field() ?>
+        <select name="mode" class="cv-input" style="width:auto;">
+            <option value="portal" <?= !$isPrefund ? 'selected' : '' ?>>Portal billing (white-label)</option>
+            <option value="prefund" <?= $isPrefund ? 'selected' : '' ?>>Prefund Wallet Mode (API reseller)</option>
+        </select>
+        <button class="cv-btn" type="submit" data-confirm="Switch this reseller's billing mode?"><?= $isPrefund ? 'Switch to portal billing' : 'Switch to Prefund Wallet Mode' ?></button>
+    </form>
+
+    <?php if ($isPrefund): ?>
+        <hr style="border:none;border-top:1px dashed var(--cv-border-default);margin:var(--cv-space-3) 0;">
+        <form method="post" action="/admin/resellers/<?= (int) $clientId ?>/prefund-deposit" style="display:flex;gap:12px;align-items:end;flex-wrap:wrap;">
+            <?= csrf_field() ?>
+            <div>
+                <label class="cv-label" for="pf-amount">Record a prefund deposit (<?= e($baseCode !== '' ? $baseCode : 'base currency') ?>)</label>
+                <input class="cv-input" type="number" id="pf-amount" name="amount" min="0.01" step="0.01" required placeholder="100.00" style="width:11rem;">
+            </div>
+            <div style="flex:1 1 14rem;">
+                <label class="cv-label" for="pf-desc">Reference</label>
+                <input class="cv-input" type="text" id="pf-desc" name="description" maxlength="190" placeholder="Bank transfer ref…">
+            </div>
+            <button class="cv-btn" type="submit">Record deposit</button>
+        </form>
+        <p style="color:var(--cv-text-secondary);margin-top:var(--cv-space-2);">
+            A deposit credits the balance their costs draw down. It is prepaid inventory, not earnings: it never
+            counts toward the withdrawable payout figure.
+        </p>
+    <?php endif; ?>
+</div>
+
 <div class="cv-card" style="margin-bottom:var(--cv-space-4);">
     <h2 class="cv-card__title">Balance</h2>
     <table class="cv-table">

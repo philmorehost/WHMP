@@ -99,6 +99,14 @@ final class ApiDocumentation
             ],
             [
                 'method' => 'GET',
+                'path' => '/api/reseller/wallet',
+                'scope' => 'reseller.read',
+                'summary' => 'Your prefund wallet: billing mode, balance, whether your account is blocked, and what the balance means for your mode. Poll this from your own platform so you can prompt for a top-up BEFORE a write is refused.',
+                'example' => "curl -s -H \"Authorization: Bearer \$KEY.\$SECRET\" " . self::BASE_URL . "/reseller/wallet",
+                'returns' => '{"billing_mode": "prefund", "currency": "USD", "balance": 240.00, "balance_base": 240.00, "withdrawable": 0, "in_arrears": false, "blocked": false, "note": "Costs draw this balance down; add funds before it reaches zero."}',
+            ],
+            [
+                'method' => 'GET',
                 'path' => '/api/clients',
                 'scope' => 'clients.read',
                 'summary' => 'List client accounts (paginated: ?page=, ?per_page=, ?search=). Staff-scoped — not available to a reseller key.',
@@ -219,6 +227,7 @@ final class ApiDocumentation
             ['code' => 401, 'message' => 'Unauthorized', 'meaning' => 'The key/secret pair is wrong, the key is disabled, or the scope is missing.'],
             ['code' => 403, 'message' => 'Forbidden', 'meaning' => 'Authenticated, but the credential does not hold the scope that endpoint needs.'],
             ['code' => 404, 'message' => 'Not found', 'meaning' => 'The id does not exist (or is not visible to this credential).'],
+            ['code' => 402, 'message' => 'Prefund exhausted', 'meaning' => 'Prefund Wallet Mode: your wallet balance has run out, so writes are refused until you top up. Reads stay open; GET /api/reseller/wallet shows the balance.'],
             ['code' => 429, 'message' => 'Too many requests', 'meaning' => 'Rate limited. Back off and retry.'],
         ];
     }

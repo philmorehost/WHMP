@@ -50,6 +50,7 @@ $router->post('/client/reseller/account/payouts/{payoutId}/cancel', [ClientResel
 // Where the money is sent. Recorded BEFORE a payout can be requested, and
 // frozen onto the payout row when it is, so a later change of bank cannot
 // restate where an earlier payout went (payout plan §8 Phase D).
+$router->post('/client/reseller/account/prefund', [ClientResellerAccountController::class, 'requestPrefund']);
 $router->post('/client/reseller/account/payout-method', [ClientResellerAccountController::class, 'savePayoutMethod']);
 $router->post('/client/reseller/account/payout-method/remove', [ClientResellerAccountController::class, 'removePayoutMethod']);
 
@@ -255,6 +256,8 @@ $router->get('/admin/resellers/{clientId}/statements/{statementId}', [AdminResel
 // store routes above, so a client with no store still lands somewhere that can
 // explain why rather than on a 404.
 $router->get('/admin/resellers/{clientId}/account', [AdminResellerAccountsController::class, 'show']);
+$router->post('/admin/resellers/{clientId}/billing-mode', [AdminResellerAccountsController::class, 'setBillingMode']);
+$router->post('/admin/resellers/{clientId}/prefund-deposit', [AdminResellerAccountsController::class, 'recordPrefundDeposit']);
 
 // The Free Reseller programme's public pages — the platform's own marketing, so the
 // controller answers 404 on every reseller store's host. Applying reuses the normal

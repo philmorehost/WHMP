@@ -45,3 +45,4 @@ $router->post('/api/tickets/{id}/reply', [ApiResourceController::class, 'replyTo
 // reseller.read scope and nothing else, because every other scope above opens
 // install-wide data (all clients, all invoices, all tickets).
 $router->get('/api/reseller/pricing', [ApiResourceController::class, 'resellerPricing']);
+$router->get('/api/reseller/wallet', [ApiResourceController::class, 'resellerWallet']);

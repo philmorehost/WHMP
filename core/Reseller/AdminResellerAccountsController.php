@@ -165,6 +165,119 @@ final class AdminResellerAccountsController
      * shows, because there is no per-row rate at which each line was settled —
      * that absence is precisely the reseller-carries-the-FX decision.
      */
+    /**
+     * Switches a reseller between the white-label billing flow and Prefund
+     * Wallet Mode. Switching TO prefund is the admin's answer to an API
+     * reseller who collects their customers' money on their own gateway — the
+     * platform can no longer see retail receipts, so the account must be kept
+     * funded by deposits instead. Switching BACK is always possible: receipts
+     * that accrued while the store was in prefund mode (admin credits, cost
+     * reversals) simply become withdrawable per the normal rules again.
+     */
+    public function setBillingMode(Request $request, array $params): Response
+    {
+        if ($denied = $this->requirePermission()) {
+            return $denied;
+        }
+
+        $clientId = (int) ($params['clientId'] ?? 0);
+        $store = $this->stores->forClient($clientId);
+
+        if ($store === null) {
+            $this->session->flash('reseller_error', 'Client #' . $clientId . ' has no store, so there is no billing mode to switch.');
+
+            return Response::redirect('/admin/resellers/accounts');
+        }
+
+        $mode = strtolower(trim((string) $request->input('mode', '')));
+
+        if (!in_array($mode, [ResellerLedgerService::MODE_PORTAL, ResellerLedgerService::MODE_PREFUND], true)) {
+            $this->session->flash('reseller_error', 'Choose Portal or Prefund Wallet.');
+
+            return Response::redirect('/admin/resellers/clients/' . $clientId . '/account');
+        }
+
+        if ((string) $store['billing_mode'] !== $mode) {
+            $this->stores->setBillingMode((int) $store['id'], $mode);
+
+            $this->activity->log(
+                'admin',
+                $this->adminId(),
+                'reseller.billing_mode_changed',
+                'reseller',
+                (int) $store['id'],
+                ($mode === ResellerLedgerService::MODE_PREFUND
+                    ? 'Switched reseller store #' . $store['id'] . ' to Prefund Wallet Mode: costs draw the prefund balance down; API selling gates at zero.'
+                    : 'Switched reseller store #' . $store['id'] . ' back to the portal billing flow (white-label receipts + payouts).'),
+                $request->ip()
+            );
+
+            $this->session->flash('reseller_notice', $mode === ResellerLedgerService::MODE_PREFUND
+                ? 'Prefund Wallet Mode is ON. Record their deposits below — their costs draw the balance down, and API selling pauses at zero.'
+                : 'Switched back to the portal billing flow.');
+        }
+
+        return Response::redirect('/admin/resellers/clients/' . $clientId . '/account');
+    }
+
+    /**
+     * Records a prefund deposit the reseller actually paid (bank transfer,
+     * cash, any rail outside this platform) straight onto the running account.
+     * It counts toward the balance their cost invoices draw down, and never
+     * toward withdrawable — it is prepaid inventory, not earnings.
+     */
+    public function recordPrefundDeposit(Request $request, array $params): Response
+    {
+        if ($denied = $this->requirePermission()) {
+            return $denied;
+        }
+
+        $clientId = (int) ($params['clientId'] ?? 0);
+        $store = $this->stores->forClient($clientId);
+
+        if ($store === null) {
+            $this->session->flash('reseller_error', 'Client #' . $clientId . ' has no store, so there is no account to credit.');
+
+            return Response::redirect('/admin/resellers/accounts');
+        }
+
+        $amount = round((float) $request->input('amount', 0), 2);
+        $description = trim((string) $request->input('description', ''));
+
+        if ($amount <= 0.0) {
+            $this->session->flash('reseller_error', 'Enter the deposit amount — it must be greater than zero.');
+
+            return Response::redirect('/admin/resellers/clients/' . $clientId . '/account');
+        }
+
+        $posted = $this->ledger->recordPrefundDeposit(
+            (int) $store['id'],
+            $amount,
+            $description !== '' ? $description : 'Prefund deposit recorded by admin',
+            $this->adminId()
+        );
+
+        if ($posted === null) {
+            $this->session->flash('reseller_error', 'The deposit could not be posted — check the amount.');
+
+            return Response::redirect('/admin/resellers/clients/' . $clientId . '/account');
+        }
+
+        $this->activity->log(
+            'admin',
+            $this->adminId(),
+            'reseller.prefund_deposit',
+            'reseller',
+            (int) $store['id'],
+            sprintf('Recorded a prefund deposit of %.2f on reseller store #%d (ledger entry #%d)', $amount, (int) $store['id'], $posted),
+            $request->ip()
+        );
+
+        $this->session->flash('reseller_notice', sprintf('Deposit of %.2f recorded. The wallet is credited and API selling resumes.', $amount));
+
+        return Response::redirect('/admin/resellers/clients/' . $clientId . '/account');
+    }
+
     public function export(Request $request, array $params): Response
     {
         if ($denied = $this->requirePermission()) {
