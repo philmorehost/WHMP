@@ -35,8 +35,102 @@ final class ApiResourceController
         private readonly DomainRepository $domains,
         private readonly TicketRepository $tickets,
         private readonly TransactionRepository $transactions,
-        private readonly TicketService $ticketService
+        private readonly TicketService $ticketService,
+        private readonly \CodeVault\Reseller\ResellerStoreRepository $stores,
+        private readonly \CodeVault\Reseller\ResellerLedgerService $ledger
     ) {
+    }
+
+    /**
+     * The reseller context behind a client-owned API credential: the client's
+     * resellers row and its ledger account, or null when the key belongs to
+     * staff / the client runs no store.
+     *
+     * @return array{0: ?array<string, mixed>, 1: ?array<string, mixed>} [store, account]
+     */
+    private function resellerContext(\CodeVault\Api\ApiCredential $credential): array
+    {
+        $clientId = $credential->clientId();
+
+        if ($clientId === null || $clientId <= 0) {
+            return [null, null];
+        }
+
+        $store = $this->stores->forClient($clientId);
+
+        if ($store === null) {
+            return [null, null];
+        }
+
+        return [$store, $this->ledger->accountFor((int) $store['id'])];
+    }
+
+    /**
+     * Prefund gate: a reseller in Prefund Wallet Mode with a balance at or
+     * below zero has used up their prepaid funds — wholesale consumption would
+     * otherwise silently sink their account into arrears the platform cannot
+     * see (their customers pay THEM). WRITE endpoints return 402 with an
+     * actionable message; reads stay open so their own platform keeps working.
+     *
+     * @return \CodeVault\Api\ApiResponse|null the error response, or null to proceed
+     */
+    private function prefundGuard(\CodeVault\Api\ApiCredential $credential): ?Response
+    {
+        [, $account] = $this->resellerContext($credential);
+
+        if ($account !== null && !empty($account['prefund_blocked'])) {
+            return ApiResponse::error(
+                'Your prefund wallet balance has run out. Add funds from your reseller account page or top up with us directly; API writes resume the moment the wallet is credited.',
+                'PREFUND_EXHAUSTED',
+                402,
+                ['balance' => (float) ($account['balance_base'] ?? 0.0)]
+            );
+        }
+
+        return null;
+    }
+
+    /**
+     * GET /api/reseller/wallet — the calling reseller's prefund wallet.
+     *
+     * The one account endpoint a reseller key can read (reseller.read): their
+     * own platform shows its own wallet balance and, critically, `blocked` —
+     * the flag that says API writes will be refused until they top up. Portal
+     * resellers get their mode + account figures too; nothing here exposes
+     * anyone else's data.
+     *
+     * @return \CodeVault\Response
+     */
+    public function resellerWallet(Request $request): Response
+    {
+        try {
+            $credential = $this->auth->authenticate($request);
+            $this->auth->authorize($credential, 'reseller.read');
+        } catch (ApiAuthException $e) {
+            return ApiResponse::error($e->getMessage(), 'UNAUTHORIZED', 401);
+        }
+
+        [, $account] = $this->resellerContext($credential);
+
+        if ($account === null) {
+            return ApiResponse::error('This API key is not linked to a reseller account.', 'NOT_FOUND', 404);
+        }
+
+        return ApiResponse::success([
+            'billing_mode' => (string) ($account['billing_mode'] ?? 'portal'),
+            'currency' => (string) ($account['currency_code'] ?? ''),
+            'balance' => (float) ($account['balance'] ?? 0.0),
+            'balance_base' => (float) ($account['balance_base'] ?? 0.0),
+            'withdrawable' => (float) ($account['withdrawable'] ?? 0.0),
+            'withdrawable_base' => (float) ($account['withdrawable_base'] ?? 0.0),
+            'in_arrears' => (bool) ($account['in_arrears'] ?? false),
+            'blocked' => (bool) ($account['prefund_blocked'] ?? false),
+            'note' => !empty($account['prefund_blocked'])
+                ? 'Writes are refused (HTTP 402 PREFUND_EXHAUSTED) until the wallet is topped up.'
+                : (($account['billing_mode'] ?? '') === 'prefund'
+                    ? 'Costs draw this balance down; add funds before it reaches zero.'
+                    : 'Portal billing: retail receipts accrue here and payouts draw on them.'),
+        ]);
     }
 
     /** GET /api/clients — list clients (paginated). */
@@ -187,6 +281,10 @@ final class ApiResourceController
             return ApiResponse::error($e->getMessage(), 'UNAUTHORIZED', 401);
         }
 
+        if ($blocked = $this->prefundGuard($credential)) {
+            return $blocked;
+        }
+
         $ticket = $this->tickets->find((int) $params['id']);
 
         if ($ticket === null) {
@@ -218,6 +316,10 @@ final class ApiResourceController
             $this->auth->authorize($credential, 'invoices.write');
         } catch (ApiAuthException $e) {
             return ApiResponse::error($e->getMessage(), 'UNAUTHORIZED', 401);
+        }
+
+        if ($blocked = $this->prefundGuard($credential)) {
+            return $blocked;
         }
 
         $clientId = (int) $request->input('client_id', 0);

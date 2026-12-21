@@ -19,6 +19,7 @@ final class ApiCredential
         public readonly string $hashedSecret,
         public readonly array $scopes,
         public readonly bool $active = true,
+        public readonly ?int $clientId = null,
     ) {
     }
 

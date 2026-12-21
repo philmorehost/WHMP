@@ -40,6 +40,13 @@ use DateTimeImmutable;
  */
 final class ResellerLedgerService
 {
+    public const KIND_PREFUND_DEPOSIT = 'prefund_deposit';
+    public const KIND_PREFUND_REVERSAL = 'prefund_reversal';
+
+    /** The two billing modes a reseller store can run in. */
+    public const MODE_PORTAL = 'portal';
+    public const MODE_PREFUND = 'prefund';
+
     public function __construct(
         private readonly ResellerLedgerRepository $ledger,
         private readonly ResellerStoreRepository $stores,
@@ -588,6 +595,94 @@ final class ResellerLedgerService
      *   converts that back to base. Where a rate is not an exact inverse, rounding
      *   at each step can move the base figure by a fraction of a cent.
      */
+    /**
+     * Posts a PREFUND DEPOSIT: real money the reseller paid up front so their
+     * API-driven selling can draw the running account down instead of sinking
+     * into arrears (their own customers pay THEM, so no retail receipt will
+     * ever accrue — see the mode switch on the store).
+     *
+     * Two deliberate properties:
+     *  - It counts toward the BALANCE (cost invoices draw it down) ...
+     *  - ...but NEVER toward WITHDRAWABLE: it is prepaid inventory, not
+     *    earnings, so it cannot be pulled out through the payout system
+     *    (withdrawableBalance excludes the prefund kinds by name).
+     *
+     * Guarded on (invoice_id, kind) when the deposit came from a paid prefund
+     * invoice, so a replayed payment hook can never double-credit it.
+     */
+    public function recordPrefundDeposit(int $resellerId, float $amount, string $description, ?int $adminId = null, ?int $invoiceId = null, ?string $now = null): ?int
+    {
+        if ($amount <= 0.0) {
+            return null;
+        }
+
+        if ($invoiceId !== null && $this->ledger->hasEntryForInvoice($invoiceId, self::KIND_PREFUND_DEPOSIT)) {
+            return null;
+        }
+
+        $store = $this->stores->find($resellerId);
+
+        if ($store === null) {
+            return null;
+        }
+
+        $now ??= $this->now();
+
+        return $this->ledger->append([
+            'reseller_id' => $resellerId,
+            'client_id' => (int) ($store['client_id'] ?? 0) > 0 ? (int) $store['client_id'] : null,
+            'kind' => self::KIND_PREFUND_DEPOSIT,
+            'amount' => round($amount, 2),
+            'withdrawable_at' => null,
+            'order_id' => null,
+            'invoice_id' => $invoiceId,
+            'payout_id' => null,
+            'description' => $description !== '' ? $description : 'Prefund wallet deposit',
+            'admin_id' => $adminId,
+            'created_at' => $now,
+        ]);
+    }
+
+    /**
+     * Takes a prefund deposit back when the money behind it is refunded: a
+     * prefund invoice that was refunded must not leave the ledger crediting
+     * spending power the reseller paid back out. Reverse of
+     * recordPrefundDeposit in every way, including the withdrawable exclusion.
+     */
+    public function reversePrefundDeposit(int $resellerId, float $amount, string $description, ?int $invoiceId = null, ?string $now = null): ?int
+    {
+        if ($amount <= 0.0) {
+            return null;
+        }
+
+        $now ??= $this->now();
+
+        return $this->ledger->append([
+            'reseller_id' => $resellerId,
+            'client_id' => null,
+            'kind' => self::KIND_PREFUND_REVERSAL,
+            'amount' => -1 * round($amount, 2),
+            'withdrawable_at' => null,
+            'order_id' => null,
+            'invoice_id' => $invoiceId,
+            'payout_id' => null,
+            'description' => $description,
+            'admin_id' => null,
+            'created_at' => $now,
+        ]);
+    }
+
+    /**
+     * The prefund deposit posted for a paid prefund invoice, or null. The
+     * refund listener uses it to unwind the deposit for the same invoice.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function prefundDepositForInvoice(int $invoiceId): ?array
+    {
+        return $this->ledger->entryForInvoice($invoiceId, self::KIND_PREFUND_DEPOSIT);
+    }
+
     public function recordCostInvoice(int $invoiceId, ?string $now = null): ?int
     {
         if ($this->ledger->hasCostEntryForInvoice($invoiceId)) {
@@ -651,6 +746,7 @@ final class ResellerLedgerService
         $balance = $this->ledger->balance($resellerId);
         $withdrawable = $this->ledger->withdrawableBalance($resellerId, $asOf);
         $minimum = $this->payoutMinimumForCurrency($currency);
+        $mode = (string) ($store['billing_mode'] ?? self::MODE_PORTAL);
 
         return [
             'reseller_id' => $resellerId,
@@ -675,7 +771,28 @@ final class ResellerLedgerService
             'in_arrears' => $balance < 0.0,
             'totals' => $this->ledger->totalsByKind($resellerId),
             'entries' => $this->ledger->entries($resellerId),
+
+            // Prefund Wallet Mode: how this store bills, and whether API
+            // selling is currently gated. A prefund reseller's own customers
+            // pay THEM (invisible to this platform), so the only money the
+            // account sees is their deposits minus their costs — a balance at
+            // or below zero means their wholesale consumption is outrunning
+            // their prefund, and API writes stop until they top up.
+            'billing_mode' => $mode,
+            'prefund_blocked' => self::prefundBlocked($mode, $balance),
         ];
+    }
+
+    /**
+     * Whether a prefund-mode store's balance has run out — the flag the API
+     * gate refuses writes on. Pure and static so every reader (account page,
+     * wallet endpoint, admin screen) computes it the same way, and zero counts
+     * as blocked: a prefund account's whole point is that costs never outrun
+     * the deposits, so "nothing left" is already "stop".
+     */
+    public static function prefundBlocked(string $billingMode, float $balance): bool
+    {
+        return $billingMode === self::MODE_PREFUND && $balance <= 0.0;
     }
 
     /**
@@ -896,7 +1013,7 @@ final class ResellerLedgerService
      * @param mixed $currencyId
      * @param mixed $currencyRate
      */
-    private function baseAmount($amount, $currencyId, $currencyRate): float
+    public function baseAmount($amount, $currencyId, $currencyRate): float
     {
         return $this->currency->toBase(
             (float) $amount,

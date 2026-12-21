@@ -72,7 +72,7 @@ $kindLabels = [
     ?>
     <div class="rs-stats">
         <div class="rs-stat">
-            <div class="rs-stat__label">What you have earned</div>
+            <div class="rs-stat__label"><?= ($account['billing_mode'] ?? 'portal') === 'prefund' ? 'Wallet balance' : 'What you have earned' ?></div>
             <div class="rs-stat__value"><?= e($money((float) $account['balance'], $theirCode)) ?></div>
             <?php if ($inArrears): ?>
                 <div class="rs-stat__note">
@@ -125,6 +125,36 @@ $kindLabels = [
         Nothing on this page moves money.
     </p>
 </div>
+
+<?php if (($account['billing_mode'] ?? 'portal') === 'prefund'): ?>
+    <?php // Prefund Wallet Mode: your customers pay YOU on your own site, so this account is funded by deposits — your wholesale costs draw it down. ?>
+    <div class="cv-card" style="margin-bottom:var(--cv-space-4);">
+        <h2 class="cv-card__title">Prefund wallet</h2>
+        <?php if (!empty($account['prefund_blocked'])): ?>
+            <div class="cv-alert cv-alert--error">
+                <strong>Your wallet is empty.</strong> API requests that create work (orders, invoices, ticket replies)
+                are refused until you top up. Everything else keeps working.
+            </div>
+        <?php else: ?>
+            <p style="color:var(--cv-text-secondary);margin-top:0;">
+                Your wholesale costs are taken from this balance as they accrue. Add funds before it reaches zero so
+                your platform keeps selling without interruptions.
+            </p>
+        <?php endif; ?>
+        <form method="post" action="/client/reseller/account/prefund" style="display:flex;gap:12px;align-items:end;flex-wrap:wrap;margin-top:12px;">
+            <?= csrf_field() ?>
+            <div>
+                <label class="cv-label" for="prefund-amount">Amount to add (<?= e($theirCode !== '' ? $theirCode : 'account currency') ?>)</label>
+                <input class="cv-input" type="number" id="prefund-amount" name="amount" min="1" step="0.01" required placeholder="100.00" style="width:11rem;">
+            </div>
+            <button class="cv-btn" type="submit">Add funds</button>
+        </form>
+        <p style="color:var(--cv-text-secondary);margin-top:var(--cv-space-2);">
+            This raises a normal invoice — pay it with any of our payment methods and the wallet is credited the
+            moment the payment settles. Deposits are prepaid balance for your costs: they are never paid out as earnings.
+        </p>
+    </div>
+<?php endif; ?>
 
 <div class="cv-card" style="margin-bottom:var(--cv-space-4);">
     <h2 class="cv-card__title">Where we pay you</h2>

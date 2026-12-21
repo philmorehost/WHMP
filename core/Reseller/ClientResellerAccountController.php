@@ -52,7 +52,8 @@ final class ClientResellerAccountController
         private readonly CurrencyService $currency,
         private readonly ActivityLogger $activity,
         private readonly ResellerStatementService $documents,
-        private readonly ResellerPayoutDestinationRepository $destinations
+        private readonly ResellerPayoutDestinationRepository $destinations,
+        private readonly \CodeVault\Billing\InvoiceRepository $invoices
     ) {
     }
 
@@ -146,6 +147,71 @@ final class ClientResellerAccountController
      * one larger than they have — by editing a field. The form posts nothing but a
      * CSRF token.
      */
+    /**
+     * Self-serve prefunding: raises a NORMAL invoice for the amount the
+     * reseller asked for, carrying one "Prefund wallet deposit" item. The
+     * reseller pays it through the same gateways every other invoice uses;
+     * the Kernel's INVOICE_PAID listener turns that payment into a ledger
+     * deposit (prefund mode only). The invoice is the document, the ledger is
+     * the wallet — nothing here moves money itself.
+     */
+    public function requestPrefund(Request $request): Response
+    {
+        $client = $this->guard->currentClient();
+
+        if ($client === null) {
+            return Response::redirect('/client/login');
+        }
+
+        $store = $this->stores->forClient((int) $client['id']);
+
+        if ($store === null) {
+            return Response::redirect('/client/reseller');
+        }
+
+        if ((string) ($store['billing_mode'] ?? '') !== ResellerLedgerService::MODE_PREFUND) {
+            $this->session->flash('reseller_error', 'Prefunding applies to Prefund Wallet Mode accounts — this store bills through the portal flow.');
+
+            return Response::redirect('/client/reseller/account');
+        }
+
+        $amount = round((float) $request->input('amount', 0), 2);
+
+        if ($amount <= 0.0) {
+            $this->session->flash('reseller_error', 'Enter the amount you want to add to your wallet.');
+
+            return Response::redirect('/client/reseller/account');
+        }
+
+        if ($amount > 1000000.0) {
+            $this->session->flash('reseller_error', 'For amounts this large, contact us directly so we can process the deposit properly.');
+
+            return Response::redirect('/client/reseller/account');
+        }
+
+        $lock = $this->currency->denominateFor($client);
+        $invoiceId = $this->invoices->createFromItems(
+            (int) $client['id'],
+            [['description' => 'Prefund wallet deposit', 'amount' => $amount]],
+            $lock['currency_id'],
+            $lock['currency_rate']
+        );
+
+        $this->activity->log(
+            'client',
+            (int) $client['id'],
+            'reseller.prefund_requested',
+            'reseller',
+            (int) $store['id'],
+            sprintf('Reseller store #%d raised prefund invoice #%d for %.2f', (int) $store['id'], $invoiceId, $amount),
+            $request->ip()
+        );
+
+        $this->session->flash('reseller_notice', 'Prefund invoice #' . $invoiceId . ' raised — pay it below or from your invoices page; the wallet is credited the moment it settles.');
+
+        return Response::redirect('/client/invoices/' . $invoiceId);
+    }
+
     public function requestPayout(Request $request): Response
     {
         $client = $this->guard->currentClient();

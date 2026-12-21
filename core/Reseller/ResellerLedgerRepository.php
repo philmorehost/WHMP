@@ -186,10 +186,15 @@ final class ResellerLedgerRepository
      */
     public function withdrawableBalance(int $resellerId, string $asOf): float
     {
+        // Prefund entries are excluded: a deposit is prepaid inventory the
+        // reseller's costs draw down, not earnings, so it must never be
+        // payable out — and its reversal likewise. (The holding-period rule
+        // cannot express "never", which is why the kinds are named here.)
         return round((float) ($this->db->selectOne(
-            'SELECT COALESCE(SUM(amount), 0) AS total
+            "SELECT COALESCE(SUM(amount), 0) AS total
              FROM reseller_ledger
-             WHERE reseller_id = ? AND (withdrawable_at IS NULL OR withdrawable_at <= ?)',
+             WHERE reseller_id = ? AND (withdrawable_at IS NULL OR withdrawable_at <= ?)
+               AND kind NOT IN ('prefund_deposit', 'prefund_reversal')",
             [$resellerId, $asOf]
         )['total'] ?? 0.0), 2);
     }
@@ -318,12 +323,12 @@ final class ResellerLedgerRepository
     public function balancesByStore(string $asOf): array
     {
         return $this->db->select(
-            'SELECT reseller_id,
+            "SELECT reseller_id,
                     COALESCE(SUM(amount), 0) AS balance,
-                    COALESCE(SUM(CASE WHEN withdrawable_at IS NULL OR withdrawable_at <= ? THEN amount ELSE 0 END), 0) AS withdrawable,
+                    COALESCE(SUM(CASE WHEN (withdrawable_at IS NULL OR withdrawable_at <= ?) AND kind NOT IN ('prefund_deposit', 'prefund_reversal') THEN amount ELSE 0 END), 0) AS withdrawable,
                     COUNT(*) AS entry_count
              FROM reseller_ledger
-             GROUP BY reseller_id',
+             GROUP BY reseller_id",
             [$asOf]
         );
     }
@@ -370,6 +375,33 @@ final class ResellerLedgerRepository
      * The (kind, invoice_id) unique key is the guarantee; this is the cheap
      * question asked first so a re-fire is a no-op rather than an exception.
      */
+    /**
+     * Whether THIS kind has already been posted for THIS invoice — the guard
+     * behind every invoice-keyed posting (a prefund deposit for a paid prefund
+     * invoice is written once, however many times the payment hook replays).
+     */
+    /**
+     * The one entry of this kind tied to this invoice, or null — how the
+     * refund path finds the deposit it must unwind.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function entryForInvoice(int $invoiceId, string $kind): ?array
+    {
+        return $this->db->selectOne(
+            'SELECT * FROM reseller_ledger WHERE invoice_id = ? AND kind = ? LIMIT 1',
+            [$invoiceId, $kind]
+        );
+    }
+
+    public function hasEntryForInvoice(int $invoiceId, string $kind): bool
+    {
+        return $this->db->selectOne(
+            'SELECT id FROM reseller_ledger WHERE invoice_id = ? AND kind = ? LIMIT 1',
+            [$invoiceId, $kind]
+        ) !== null;
+    }
+
     public function hasCostEntryForInvoice(int $invoiceId): bool
     {
         return $this->db->selectOne(

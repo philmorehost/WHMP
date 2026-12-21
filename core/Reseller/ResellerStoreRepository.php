@@ -127,6 +127,27 @@ final class ResellerStoreRepository
      *
      * @param array<string, mixed> $brand
      */
+    /**
+     * Switches a store between 'portal' (the white-label billing flow: retail
+     * receipts accrue and payouts draw on them) and 'prefund' (the reseller
+     * sells through their OWN platform via the API: their customers pay THEM,
+     * the platform only sees the prefund deposits they pay in and the cost
+     * invoices their consumption raises — balance <= 0 gates API selling).
+     * Only the two known modes pass; anything else is a programming error
+     * rather than a value to store.
+     */
+    public function setBillingMode(int $id, string $mode): void
+    {
+        if (!in_array($mode, ['portal', 'prefund'], true)) {
+            throw new \InvalidArgumentException("Unknown reseller billing mode [{$mode}].");
+        }
+
+        $this->db->update(
+            'UPDATE resellers SET billing_mode = ?, updated_at = ? WHERE id = ?',
+            [$mode, (new DateTimeImmutable())->format('Y-m-d H:i:s'), $id]
+        );
+    }
+
     public function saveBrand(int $id, array $brand): void
     {
         $this->db->update(

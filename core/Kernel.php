@@ -1311,6 +1311,113 @@ class Kernel
             $this->container->make(AffiliateService::class)->accrueCommission((int) $invoiceId);
         });
 
+        // ── Prefund Wallet Mode (API resellers) ──────────────────────────────
+        // A reseller running in prefund mode sells from THEIR OWN platform: their
+        // customers pay the reseller's own gateway, money this platform never
+        // sees. Their wholesale costs still accrue on the same running account,
+        // so the account is kept funded by DEPOSITS. The self-serve path is a
+        // normal invoice (item: "Prefund wallet deposit") paid through the same
+        // gateways everything else uses — when it settles, this listener turns
+        // the payment into a ledger deposit that cost invoices draw down and
+        // that payouts can never pay out (withdrawable excludes the prefund
+        // kinds). Mirrors creditWalletIfDeposit's description matching, but for
+        // the reseller ledger and only in prefund mode.
+        $hooks->register(HookPoints::INVOICE_PAID, function (array $payload) {
+            $invoiceId = $payload['invoiceId'] ?? null;
+
+            if ($invoiceId === null) {
+                return;
+            }
+
+            try {
+                $ledgerService = $this->container->make(\CodeVault\Reseller\ResellerLedgerService::class);
+                $stores = $this->container->make(\CodeVault\Reseller\ResellerStoreRepository::class);
+                $invoices = $this->container->make(InvoiceRepository::class);
+                $db = $this->container->make(Database::class);
+
+                $invoice = $invoices->find((int) $invoiceId);
+
+                if ($invoice === null) {
+                    return;
+                }
+
+                $store = $stores->forClient((int) $invoice['client_id']);
+
+                if ($store === null || (string) ($store['billing_mode'] ?? '') !== \CodeVault\Reseller\ResellerLedgerService::MODE_PREFUND) {
+                    return;
+                }
+
+                $isPrefundInvoice = false;
+
+                foreach ($db->select('SELECT description FROM invoice_items WHERE invoice_id = ?', [(int) $invoiceId]) as $item) {
+                    if (stripos((string) $item['description'], 'Prefund wallet deposit') !== false) {
+                        $isPrefundInvoice = true;
+                        break;
+                    }
+                }
+
+                if (!$isPrefundInvoice) {
+                    return;
+                }
+
+                $facts = $db->selectOne('SELECT total, currency_id, currency_rate, client_id FROM invoices WHERE id = ?', [(int) $invoiceId]);
+
+                if ($facts === null) {
+                    return;
+                }
+
+                $reflection = new \ReflectionMethod(\CodeVault\Reseller\ResellerLedgerService::class, 'baseAmount');
+                $reflection->setAccessible(true);
+                $base = $reflection->invoke($ledgerService, (float) $facts['total'], $facts['currency_id'], (float) ($facts['currency_rate'] ?? 1.0));
+
+                $ledgerService->recordPrefundDeposit(
+                    (int) $store['id'],
+                    $base,
+                    'Prefund wallet deposit paid on INV-' . (int) $invoiceId,
+                    null,
+                    (int) $invoiceId
+                );
+
+            } catch (\Throwable) {
+                // The invoice is paid; a deposit posting failure must not undo
+                // or fail it. The cost billing run reconciles against the
+                // account report either way.
+            }
+        });
+
+        // A refunded prefund invoice takes its deposit back: the money is no
+        // longer held, so the spending power it bought must go. RefundService
+        // fires INVOICE_REFUNDED with the (possibly partial) refunded amount.
+        $hooks->register(HookPoints::INVOICE_REFUNDED, function (array $payload) {
+            $invoiceId = $payload['invoiceId'] ?? null;
+
+            if ($invoiceId === null) {
+                return;
+            }
+
+            try {
+                $ledgerService = $this->container->make(\CodeVault\Reseller\ResellerLedgerService::class);
+                $deposit = $ledgerService->prefundDepositForInvoice((int) $invoiceId);
+
+                if ($deposit === null) {
+                    return;
+                }
+
+                $refunded = (float) ($payload['amount'] ?? 0.0);
+                $deposited = abs((float) $deposit['amount']);
+                $amount = min($refunded > 0.0 ? $refunded : $deposited, $deposited);
+
+                $ledgerService->reversePrefundDeposit(
+                    (int) $deposit['reseller_id'],
+                    $amount,
+                    'Prefund deposit reversed: INV-' . (int) $invoiceId . ' refunded',
+                    (int) $invoiceId
+                );
+            } catch (\Throwable) {
+                // The refund already happened; reconcile via the account report.
+            }
+        });
+
         $this->container->singleton(DepartmentRepository::class, function (Container $c) {
             return new DepartmentRepository($c->make(Database::class));
         });
